@@ -1,0 +1,15 @@
+{
+  "name": "@pilotthu/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PilotTHU campus runtime SDK (based on OneTHU SDK)",
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./washer": "./dist/washer.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}

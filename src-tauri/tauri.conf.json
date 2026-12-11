@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PilotTHU",
+  "version": "0.2.0",
+  "identifier": "app.pilotthu.client",
+  "build": {
+    "beforeDevCommand": "pnpm dev:web",
+    "devUrl": "http://127.0.0.1:17420",
+    "beforeBuildCommand": "pnpm build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../dist": "dist",
+      "../server/index.mjs": "server/index.mjs",
+      "../server/commandBridge.mjs": "server/commandBridge.mjs",
+      "../server/commandClient.mjs": "server/commandClient.mjs",
+      "../server/learningSync.mjs": "server/learningSync.mjs",
+      "../server/localStores.mjs": "server/localStores.mjs",
+      "../server/credVault.mjs": "server/credVault.mjs",
+      "../server/sessionRecovery.mjs": "server/sessionRecovery.mjs",
+      "../server/sdk": "server/sdk"
+    }
+  }
+}

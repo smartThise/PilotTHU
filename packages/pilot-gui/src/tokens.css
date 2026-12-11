@@ -1,0 +1,77 @@
+/* PilotTHU 设计令牌 —— 白灰主题（用户定：不要蓝、不是黑白）。
+   浅色 = 白底 + 浅灰卡片；深色 = 深灰而非纯黑。强调色走中性灰阶，不引入第二套色相。
+   版式照设计稿：大圆角、竖排单列、强字重层级。 */
+:root {
+  /* 页面与层次 */
+  --pt-page: #ffffff;
+  --pt-bg: #ffffff;
+  --pt-bg-rgb: 255, 255, 255;
+  --pt-surface: #f5f6f7;
+  --pt-surface-low: #f5f6f7;
+  --pt-surface-lower: #eceef1;
+  --pt-line: rgba(24, 28, 34, 0.08);
+  --pt-dash: #c5cad2;
+
+  /* 文字 */
+  --pt-ink: #1f2328;
+  --pt-ink-soft: #596069;
+  --pt-ink-faint: #8b929c;
+
+  /* 强调：中性深灰（不是蓝、不是纯黑） */
+  --pt-accent: #32363d;
+  --pt-accent-ink: #ffffff;
+  --pt-accent-soft: rgba(50, 54, 61, 0.07);
+
+  /* 语义色：保留但降饱和 */
+  --pt-danger: #a84545;
+  --pt-danger-soft: rgba(168, 69, 69, 0.09);
+  --pt-ok: #3c7557;
+  --pt-warn: #8a6a2f;
+
+  --pt-ghost-line: rgba(31, 35, 40, 0.14);
+
+  /* 阴影：极轻漫反射，桌面画布靠留白与极浅灰阶区分 */
+  --pt-shadow-1: 0 1px 2px rgba(20, 22, 26, 0.04), 0 4px 12px rgba(20, 22, 26, 0.04);
+  --pt-shadow-2: 0 4px 16px rgba(20, 22, 26, 0.07), 0 16px 40px rgba(20, 22, 26, 0.1);
+  --pt-shadow-frame: none;
+
+  /* 圆角 */
+  --pt-r-pill: 9999px;
+  --pt-r-card: 16px;
+  --pt-r-ctrl: 10px;
+  --pt-r-btn: 12px;
+  --pt-r-frame: 0px;
+  --pt-r-panel: 18px;
+
+  --pt-gap: 14px;
+  --pt-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --pt-dur: 620ms;
+
+  --pt-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --pt-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --pt-page: #1e2024;
+  --pt-bg: #1e2024;
+  --pt-bg-rgb: 30, 32, 36;
+  --pt-surface: #272a30;
+  --pt-surface-low: #272a30;
+  --pt-surface-lower: #31353d;
+  --pt-line: rgba(236, 238, 241, 0.09);
+  --pt-dash: #4c525c;
+  --pt-ink: #eceef1;
+  --pt-ink-soft: #adb3bd;
+  --pt-ink-faint: #7f8691;
+  --pt-accent: #dfe2e7;
+  --pt-accent-ink: #1e2024;
+  --pt-accent-soft: rgba(223, 226, 231, 0.11);
+  --pt-danger: #d98f8f;
+  --pt-danger-soft: rgba(217, 143, 143, 0.14);
+  --pt-ok: #8fbfa5;
+  --pt-warn: #cbb27c;
+  --pt-ghost-line: rgba(236, 238, 241, 0.18);
+  --pt-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 16px rgba(0, 0, 0, 0.22);
+  --pt-shadow-2: 0 6px 20px rgba(0, 0, 0, 0.38), 0 18px 44px rgba(0, 0, 0, 0.32);
+  --pt-shadow-frame: none;
+}

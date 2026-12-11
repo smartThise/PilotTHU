@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@pilotthu/brain": ["../pilot-brain/src/index.ts"],
+      "*": ["../../apps/desktop/node_modules/*", "../../apps/desktop/node_modules/@types/*"]
+    }
+  },
+  "include": ["src"]
+}

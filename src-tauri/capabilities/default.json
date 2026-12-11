@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for PilotTHU loopback desktop backend and mobile webview",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-badge-count",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" },
+        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition" },
+        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" }
+      ]
+    },
+    "dialog:default"
+  ]
+}

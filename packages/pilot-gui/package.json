@@ -1,0 +1,19 @@
+{
+  "name": "@pilotthu/gui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PilotTHU GUI：白灰设计令牌、封闭原子集与 BSP 画布渲染（based on OneTHU PilotTHUGUI）",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

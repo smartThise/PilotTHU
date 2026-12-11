@@ -1,0 +1,107 @@
+.pilot-app-content { display: contents; }
+
+.pilot-ifgo.pilot-guide { z-index: 140; }
+.pilot-guide .pilot-ifgo-mist { cursor: default; }
+.pilot-guide .pilot-ifgo-body {
+  box-sizing: border-box;
+  max-height: min(78dvh, calc(100dvh - 124px));
+  padding-inline: 2px;
+}
+
+.pilot-guide-scene:not([data-stage="intro"]) {
+  animation: pt-rise 480ms var(--pt-spring) both;
+}
+.pilot-guide .pilot-event-title:focus { outline: none; }
+.pilot-guide--intro .pilot-ifgo-body { padding: 18px 6px 10px; }
+.pilot-guide--intro .pilot-event-head { margin-bottom: 0; }
+.pilot-guide--intro .pilot-event-title {
+  font-family: "Pilot Google Sans", "Avenir Next", var(--pt-font);
+  font-size: clamp(54px, 10dvw, 128px);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: -.075em;
+  line-height: 1.02;
+  padding-inline-end: .11em;
+  animation: pilot-guide-enter 540ms var(--pt-spring) both;
+}
+.pilot-guide-credit {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  margin-block: clamp(16px, 4vh, 30px) 0;
+  animation: pilot-guide-enter 580ms 85ms var(--pt-spring) both;
+}
+.pilot-guide-slogan,
+.pilot-guide-slogan-en,
+.pilot-guide-founder { margin: 0; }
+.pilot-guide-slogan {
+  font-size: clamp(19px, 3.5dvw, 30px);
+  line-height: 1.35;
+  font-weight: 640;
+  letter-spacing: -.02em;
+}
+.pilot-guide-slogan-en {
+  color: var(--pt-ink-soft);
+  font-family: "Avenir Next", var(--pt-font);
+  font-size: clamp(13px, 2.3dvw, 17px);
+  font-weight: 550;
+}
+.pilot-guide-credit .pilot-guide-origin { margin-block-start: 16px; }
+.pilot-guide-founder {
+  color: var(--pt-ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+@keyframes pilot-guide-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.pilot-guide-sharing-note { margin-bottom: 12px; }
+
+.pilot-guide-choices { display: grid; }
+.pilot-guide-choices .pilot-event-shortcut-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pilot-guide-choices button[aria-pressed="true"]::after {
+  content: "✓" / "";
+  color: var(--pt-ink-soft);
+  font-size: 14px;
+}
+.pilot-guide-choices button:not(:disabled):hover {
+  background: var(--pt-surface);
+}
+
+.pilot-guide .pilot-int-form {
+  padding-inline: 0;
+  background: transparent;
+}
+.pilot-guide-auth button { margin-top: 8px; }
+.pilot-guide-footer,
+.pilot-guide-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pilot-guide-footer {
+  justify-content: space-between;
+  margin-top: 18px;
+}
+.pilot-guide-actions { margin-inline-start: auto; }
+.pilot-guide--intro .pilot-guide-footer { margin-block-start: clamp(26px, 7vh, 62px); }
+.pilot-guide--intro .pilot-guide-actions > button {
+  min-height: 42px;
+  padding-inline: 17px;
+  background: var(--pt-ink);
+  color: var(--pt-bg);
+}
+
+@media (max-height: 550px) {
+  .pilot-ifgo.pilot-guide { padding-bottom: 32px; }
+  .pilot-guide .pilot-ifgo-body { max-height: calc(100dvh - 58px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pilot-guide-scene:not([data-stage="intro"]), .pilot-guide--intro .pilot-event-title, .pilot-guide-credit { animation: none; }
+}

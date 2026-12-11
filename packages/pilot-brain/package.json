@@ -1,0 +1,16 @@
+{
+  "name": "@pilotthu/brain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PilotTHU 决策大脑 System 0：召回、排序、实体转移图与 BSP 布局演化（纯 TS，零运行时依赖，based on OneTHU PilotTHU core）",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,115 @@
+.ifgo-action.pilot-reservations {
+  box-sizing: border-box;
+  min-width: 0;
+  width: min(100%, 550px);
+  margin-inline: 0;
+  padding: 10px 9px 18px;
+  gap: 12px;
+}
+.ifgo-action.pilot-reservations h2 {
+  font-size: clamp(24px, 5vw, 37px);
+  line-height: 1.14;
+  letter-spacing: -.025em;
+}
+.ifgo-plan-results {
+  display: grid;
+  width: min(100%, 550px);
+  min-width: 0;
+  margin-inline: 0;
+}
+.ifgo-plan-results > .ifgo-action {
+  min-width: 0;
+  margin-block: 0;
+}
+.ifgo-plan-results > .ifgo-action + .ifgo-action { border-top: 1px solid var(--pt-line); }
+.ifgo-plan-results > .ifgo-action-note { padding: 12px 9px; }
+.ifgo-action-fields {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: 10px;
+}
+.ifgo-action .pr-field :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.ifgo-action-fields:empty { display: none; }
+.ifgo-course-scope { flex-wrap: wrap; }
+.ifgo-action-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 14px;
+  font-size: 13px;
+  color: var(--pt-ink-soft);
+}
+.ifgo-action-summary strong {
+  font-size: 16px;
+  color: var(--pt-ink);
+}
+.ifgo-action-note {
+  color: var(--pt-ink-soft);
+  font-size: 13px;
+}
+.ifgo-action-buttons, .ifgo-action-qr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+}
+.ifgo-action-qr svg {
+  display: block;
+  padding: 8px;
+  border-radius: 10px;
+  background: #fff;
+}
+.ifgo-action-open { justify-self: start; }
+.ifgo-action-balance { font-size: 22px; font-weight: 600; }
+.ifgo-action-results { margin: 0; padding: 0; list-style: none; }
+.ifgo-action-results li { border-bottom: 1px solid var(--pt-line); }
+.ifgo-action-results li > :is(div, button) {
+  box-sizing: border-box;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--pt-ink);
+  text-align: start;
+  font: inherit;
+  font-size: 14px;
+}
+.ifgo-action-results button { cursor: pointer; }
+.ifgo-action-results small { font-size: 12px; color: var(--pt-ink-soft); }
+.ifgo-action-results a { color: var(--pt-ink-soft); font-size: 12px; }
+.ifgo-classroom-week {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ifgo-classroom-week :is(th, td) {
+  padding: 6px 1px;
+  border-bottom: 1px solid var(--pt-line);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ifgo-classroom-week th:first-child { width: 74px; text-align: start; }
+.ifgo-classroom-week th { font-weight: 550; }
+.ifgo-classroom-week th small { display: block; font-weight: 400; }
+.ifgo-classroom-week :is(td, small) { color: var(--pt-ink-soft); }
+.ifgo-classroom-week td.is-free { background: var(--pt-line); color: var(--pt-ink); font-weight: 650; }
+.ifgo-mail-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ifgo-action textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--pt-line);
+  border-radius: 8px;
+  background: var(--pt-surface);
+  color: var(--pt-ink);
+  font: inherit;
+  resize: vertical;
+}
