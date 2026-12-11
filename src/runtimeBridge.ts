@@ -36,6 +36,10 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return mod.invoke<T>(cmd, args);
 }
 
+export function startAndroidBackend(): Promise<void> {
+  return tauriInvoke("pilot_start_android_backend");
+}
+
 export async function openCampusExternal(url: string) {
   await tauriInvoke("plugin:opener|open_url", { url });
 }

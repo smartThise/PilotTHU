@@ -112,6 +112,11 @@ for attempt in {1..12}; do
      grep -q 'package="app.pilotthu.client"' "$output/window.xml" &&
      grep -Eq 'Created by OneTHU Founder|搜索或描述你的需求|Search or describe|学号|Student ID' "$output/window.xml"; then
     echo 'PilotTHU rendered its first screen'
+    if [ "${PILOT_CHECK_SHARED_BACKEND:-0}" = 1 ]; then
+      adb shell ps -A -o ARGS > "$output/processes.txt"
+      grep -E 'libpilot_node\.so.*server/index\.mjs' "$output/processes.txt"
+      echo 'Android is running the shared campus backend'
+    fi
     if [ "${PILOT_CHECK_LOGIN:-0}" = 1 ]; then check_login; fi
     exit 0
   fi

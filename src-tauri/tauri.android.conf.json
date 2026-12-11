@@ -3,7 +3,10 @@
     "resources": {},
     "android": {
       "minSdkVersion": 26,
-      "versionCode": 4
+      "versionCode": 5
     }
+  },
+  "build": {
+    "beforeBuildCommand": "pnpm build:web && node scripts/stage-android-backend.mjs"
   }
 }

@@ -24,7 +24,7 @@ fn pilot_platform_info() -> PlatformInfo {
     PlatformInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        backend_mode: if cfg!(desktop) { "sidecar" } else { "native-mobile" },
+        backend_mode: if cfg!(any(desktop, target_os = "android")) { "sidecar" } else { "native-mobile" },
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -141,14 +141,17 @@ fn pilot_data_dir(app: &tauri::App) -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join("PilotTHU"))
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 mod sidecar {
     use serde::Deserialize;
     use std::io::{BufRead, BufReader};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+    #[cfg(desktop)]
+    use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::sync::{mpsc, Mutex};
     use std::time::{Duration, Instant};
+    #[cfg(desktop)]
     use tauri::Manager;
 
     pub struct ReadyInfo {
@@ -187,10 +190,12 @@ mod sidecar {
         }
     }
 
+    #[cfg(desktop)]
     fn is_executable(path: &Path) -> bool {
         path.is_file()
     }
 
+    #[cfg(desktop)]
     fn find_node_binary() -> Option<PathBuf> {
         if let Ok(explicit) = std::env::var("PILOT_NODE") {
             let p = PathBuf::from(explicit.trim());
@@ -251,6 +256,7 @@ mod sidecar {
         None
     }
 
+    #[cfg(desktop)]
     fn resolve_runtime_paths(app: &tauri::App) -> Result<(PathBuf, PathBuf), String> {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
         if tauri::is_dev() {
@@ -282,15 +288,25 @@ mod sidecar {
         Err("未找到内嵌的 PilotTHU 独立后端或前端产物 (server/index.mjs, dist/index.html)。".to_string())
     }
 
+    #[cfg(desktop)]
     pub fn spawn_backend(app: &tauri::App, data_dir: &Path) -> Result<(Child, ReadyInfo), String> {
         let node = find_node_binary().ok_or_else(|| {
             "未检测到 Node.js (需要 20.19+ 或 22.12+)。请安装 Node.js 或设置 PILOT_NODE 环境变量后重新打开 PilotTHU。".to_string()
         })?;
         let (server_script, dist_dir) = resolve_runtime_paths(app)?;
+        spawn_backend_from(&node, &server_script, &dist_dir, data_dir, tauri::is_dev())
+    }
 
-        let mut cmd = Command::new(&node);
-        cmd.arg(&server_script);
-        if tauri::is_dev() {
+    pub fn spawn_backend_from(
+        node: &Path,
+        server_script: &Path,
+        dist_dir: &Path,
+        data_dir: &Path,
+        dev: bool,
+    ) -> Result<(Child, ReadyInfo), String> {
+        let mut cmd = Command::new(node);
+        cmd.arg(server_script);
+        if dev {
             cmd.args(["--vite-port", "17420"]);
         }
         cmd.arg("--data-dir")
@@ -298,7 +314,7 @@ mod sidecar {
             .arg("--port")
             .arg("17421")
             .arg("--static-dir")
-            .arg(&dist_dir)
+            .arg(dist_dir)
             .arg("--watch-parent-stdin")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -385,6 +401,7 @@ mod sidecar {
         }
     }
 
+    #[cfg(desktop)]
     pub fn error_page_url(message: &str) -> url::Url {
         let escaped = message
             .replace('&', "&amp;")
@@ -403,6 +420,61 @@ mod sidecar {
         let encoded = base64::engine::general_purpose::STANDARD.encode(html.as_bytes());
         url::Url::parse(&format!("data:text/html;charset=utf-8;base64,{encoded}"))
             .expect("valid diagnostic data URL")
+    }
+}
+
+#[cfg(target_os = "android")]
+struct AndroidBackend {
+    port: std::sync::Arc<std::sync::atomic::AtomicU16>,
+    startup: tokio::sync::Mutex<()>,
+    data_dir: PathBuf,
+}
+
+#[tauri::command]
+async fn pilot_start_android_backend(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use std::sync::atomic::Ordering;
+        if window.label() != "main" || window.url().ok().and_then(|url| url.host_str().map(str::to_owned)).as_deref() != Some("tauri.localhost") {
+            return Err("ANDROID_BACKEND_START_DENIED".into());
+        }
+        let state = window.state::<AndroidBackend>();
+        let _startup = state.startup.lock().await;
+        if state.port.load(Ordering::Acquire) != 0 {
+            return Ok(());
+        }
+        #[derive(serde::Deserialize)]
+        struct Prepared {
+            node: PathBuf,
+            runtime: PathBuf,
+        }
+        let prepared: Prepared = tauri_plugin_pilot_device::call(&window, "prepareBackend", serde_json::json!({}))
+            .await.map_err(|_| "ANDROID_BACKEND_PREPARE_FAILED".to_string())?;
+        let data_dir = state.data_dir.clone();
+        let (child, ready) = tauri::async_runtime::spawn_blocking(move || {
+            sidecar::spawn_backend_from(&prepared.node, &prepared.runtime.join("server/index.mjs"),
+                &prepared.runtime.join("dist"), &data_dir, false)
+        }).await.map_err(|_| "ANDROID_BACKEND_START_FAILED".to_string())??;
+        let process = window.state::<sidecar::SidecarState>();
+        if let Ok(mut active) = process.0.lock() {
+            *active = Some(child);
+        } else {
+            return Err("ANDROID_BACKEND_START_FAILED".into());
+        }
+        let boot = format!("http://127.0.0.1:{}/__pilot/boot?nonce={}", ready.port, ready.nonce);
+        state.port.store(ready.port, Ordering::Release);
+        let boot_url = url::Url::parse(&boot).map_err(|_| "ANDROID_BACKEND_START_FAILED")?;
+        if window.navigate(boot_url).is_err() {
+            state.port.store(0, Ordering::Release);
+            process.stop();
+            return Err("ANDROID_BACKEND_START_FAILED".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window;
+        Err("ANDROID_BACKEND_UNAVAILABLE".into())
     }
 }
 
@@ -438,6 +510,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             pilot_platform_info,
+            pilot_start_android_backend,
             pilot_service_web,
             mobile_http::pilot_native_fetch,
             mobile_http::pilot_native_clear_session,
@@ -467,6 +540,19 @@ pub fn run() {
             }
             app.manage(MobileHttpBridge::new(&data_dir));
 
+            #[cfg(target_os = "android")]
+            let android_port = {
+                use std::sync::{atomic::AtomicU16, Arc, Mutex};
+                let port = Arc::new(AtomicU16::new(0));
+                app.manage(AndroidBackend {
+                    port: port.clone(),
+                    startup: tokio::sync::Mutex::new(()),
+                    data_dir: data_dir.clone(),
+                });
+                app.manage(sidecar::SidecarState(Mutex::new(None)));
+                port
+            };
+
             #[cfg(desktop)]
             let (initial_url, bound_port) = match sidecar::spawn_backend(app, &data_dir) {
                 Ok((child, info)) => {
@@ -490,6 +576,8 @@ pub fn run() {
             let nav_handle = app.handle().clone();
             let mut win_builder = WebviewWindowBuilder::new(app, "main", initial_url)
                 .on_navigation(move |url| {
+                    #[cfg(target_os = "android")]
+                    let bound_port = Some(android_port.load(std::sync::atomic::Ordering::Acquire)).filter(|port| *port != 0);
                     if is_internal_url(url, bound_port) {
                         true
                     } else if url.scheme() == "http" || url.scheme() == "https" {
@@ -532,7 +620,7 @@ pub fn run() {
         .expect("error while building PilotTHU application");
 
     app.run(|_app_handle, _event| {
-        #[cfg(desktop)]
+        #[cfg(any(desktop, target_os = "android"))]
         if let tauri::RunEvent::Exit = _event {
             if let Some(state) = _app_handle.try_state::<sidecar::SidecarState>() {
                 state.stop();

@@ -3,6 +3,7 @@ identifier = "allow-pilot-ui"
 description = "Allows the main PilotTHU webview to use the desktop and mobile runtime bridge."
 commands.allow = [
     "pilot_platform_info",
+    "pilot_start_android_backend",
     "pilot_service_web",
     "pilot_native_fetch",
     "pilot_native_clear_session",

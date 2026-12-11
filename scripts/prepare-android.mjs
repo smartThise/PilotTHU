@@ -26,7 +26,11 @@ await writeFile(new URL("ic_launcher.xml", adaptive), `<?xml version="1.0" encod
 const manifestFile = new URL("app/src/main/AndroidManifest.xml", project);
 const manifest = await readFile(manifestFile, "utf8");
 const launcherIcon = 'android:icon="@mipmap/ic_launcher"';
+const networkConfig = 'android:networkSecurityConfig="@xml/pilot_network_security"';
 const readyManifest = manifest
+  .replace(/<application\b[^>]*>/, application => application.includes("android:networkSecurityConfig=")
+    ? application
+    : application.replace("<application", `<application\n        ${networkConfig}`))
   .replace(/<application\b[^>]*>/, application => application.includes("android:roundIcon=")
     ? application
     : application.replace(launcherIcon, `${launcherIcon}\n        android:roundIcon="@mipmap/ic_launcher"`))
@@ -37,6 +41,25 @@ const readyManifest = manifest
     activity.replace(/\s+android:windowSoftInputMode="[^"]*"/, "")
       .replace('android:name=".MainActivity"', 'android:name=".MainActivity"\n            android:windowSoftInputMode="adjustResize"'));
 if (readyManifest !== manifest) await writeFile(manifestFile, readyManifest);
+
+const xml = new URL("xml/", resources);
+await mkdir(xml, { recursive: true });
+await writeFile(new URL("pilot_network_security.xml", xml), `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
+`);
+
+const gradleFile = new URL("app/build.gradle.kts", project);
+const gradle = await readFile(gradleFile, "utf8");
+if (!gradle.includes("jniLibs.useLegacyPackaging")) {
+  const configured = gradle.replace(/^android \{/m, "android {\n    packaging.jniLibs.useLegacyPackaging = true");
+  if (configured === gradle) throw new Error("Android Gradle template has changed");
+  await writeFile(gradleFile, configured);
+}
 
 // Tauri's Android PluginManager creates a Jackson ObjectMapper during Activity
 // startup. Android's Class.getEnumConstants reflects on these enum methods.

@@ -54,9 +54,14 @@ jobs:
           echo "NDK_HOME=$sdk/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
-      - run: node --experimental-strip-types --test src/mobileCampus.test.mjs
+      - run: pnpm test:server
       - run: pnpm build:web
       - run: pnpm tauri:android:init --ci
+      - name: Prepare the shared campus runtime
+        run: bash scripts/prepare-android-backend.sh "$NATIVE_TARGET"
+        env:
+          NATIVE_TARGET: ${{ inputs.native_target == 'aarch64' && 'aarch64' || 'x86_64' }}
+          PILOT_ANDROID_NODE_CACHE: ${{ runner.temp }}/pilot-android-node
       - run: pnpm tauri:android:build --apk --target "$NATIVE_TARGET" --ci
         env:
           NATIVE_TARGET: ${{ inputs.native_target == 'aarch64' && 'aarch64' || 'x86_64' }}
@@ -84,7 +89,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: PILOT_CHECK_LOGIN=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-smoke.apk" "$RUNNER_TEMP/pilot-startup"
+          script: PILOT_CHECK_LOGIN=1 PILOT_CHECK_SHARED_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-smoke.apk" "$RUNNER_TEMP/pilot-startup"
       - name: Save startup diagnostics
         if: always()
         uses: actions/upload-artifact@v4

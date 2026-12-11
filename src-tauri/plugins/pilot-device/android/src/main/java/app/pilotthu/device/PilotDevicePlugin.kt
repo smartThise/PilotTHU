@@ -29,6 +29,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import java.io.File
 
 @TauriPlugin(permissions = [
     Permission(alias = "notification", strings = [Manifest.permission.POST_NOTIFICATIONS]),
@@ -65,6 +66,40 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
             }
             content.post { content.requestApplyInsets() }
         }
+    }
+
+    private fun copyBackendAsset(asset: String, destination: File) {
+        val children = host.assets.list(asset).orEmpty()
+        if (children.isEmpty()) {
+            host.assets.open(asset).use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
+        } else {
+            check(destination.isDirectory || destination.mkdirs())
+            children.forEach { copyBackendAsset("$asset/$it", File(destination, it)) }
+        }
+    }
+
+    @Command fun prepareBackend(invoke: Invoke) {
+        Thread {
+            try {
+                val installedAt = host.packageManager.getPackageInfo(host.packageName, 0).lastUpdateTime
+                val runtimeRoot = File(host.noBackupFilesDir, "pilot-runtime")
+                val runtime = File(runtimeRoot, installedAt.toString())
+                if (!File(runtime, ".ready").isFile) {
+                    val staging = File(runtimeRoot, "$installedAt.pending")
+                    staging.deleteRecursively()
+                    copyBackendAsset("pilot_runtime", staging)
+                    check(File(staging, ".ready").createNewFile())
+                    check(staging.renameTo(runtime))
+                }
+                val node = File(host.applicationInfo.nativeLibraryDir, "libpilot_node.so")
+                check(node.canExecute())
+                invoke.resolve(JSObject().put("node", node.absolutePath).put("runtime", runtime.absolutePath))
+            } catch (_: Exception) {
+                invoke.reject("ANDROID_BACKEND_PREPARE_FAILED")
+            }
+        }.start()
     }
 
     @Command fun campusCredentials(invoke: Invoke) {
