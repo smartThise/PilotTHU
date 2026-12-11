@@ -43,7 +43,9 @@ pnpm build:web
 pnpm tauri:build:macos
 ```
 
-Windows 和 Linux 对应 `pnpm tauri:build:windows`、`pnpm tauri:build:linux`。Android 与 iOS 目前可运行离线演示，完整校园连接已接入桌面端。
+Windows 和 Linux 对应 `pnpm tauri:build:windows`、`pnpm tauri:build:linux`。
+
+Android ARM64 在手机上运行与桌面共用的校园服务后端。iOS 当前提供离线演示。[下载安装包](https://github.com/smartThise/PilotTHU/releases/tag/v0.0.1)
 
 ## 项目结构
 
