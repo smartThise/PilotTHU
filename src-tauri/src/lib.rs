@@ -399,7 +399,10 @@ mod sidecar {
             }
         });
 
-        match rx.recv_timeout(Duration::from_secs(20)) {
+        // The Android runtime can need longer on its first launch, especially
+        // when ARM libraries are translated by the system.
+        let ready_timeout = if cfg!(target_os = "android") { 60 } else { 20 };
+        match rx.recv_timeout(Duration::from_secs(ready_timeout)) {
             Ok(Ok(info)) => Ok((child, info)),
             Ok(Err(msg)) => {
                 let _ = child.kill();
@@ -409,7 +412,7 @@ mod sidecar {
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                Err("等待 PilotTHU 独立后端就绪超时 (20 秒)".to_string())
+                Err(format!("等待 PilotTHU 独立后端就绪超时 ({ready_timeout} 秒)"))
             }
         }
     }
@@ -503,7 +506,11 @@ async fn pilot_start_android_backend(window: tauri::WebviewWindow) -> Result<(),
         let (child, ready) = tauri::async_runtime::spawn_blocking(move || {
             sidecar::spawn_backend_from(&prepared.node, &prepared.runtime.join("server/index.mjs"),
                 &prepared.runtime.join("dist"), &data_dir, false)
-        }).await.map_err(|_| "ANDROID_BACKEND_START_FAILED".to_string())??;
+        }).await.map_err(|_| "ANDROID_BACKEND_START_FAILED".to_string())?
+            .map_err(|error| {
+                eprintln!("PilotTHU Android backend: {error}");
+                error
+            })?;
         let process = window.state::<sidecar::SidecarState>();
         if let Ok(mut active) = process.0.lock() {
             *active = Some(child);
