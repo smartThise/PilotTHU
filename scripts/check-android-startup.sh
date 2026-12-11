@@ -13,13 +13,21 @@ if [ "$#" -eq 3 ]; then
 fi
 mkdir -p "$output"
 save_diagnostics() {
-  adb logcat -d -t 2500 > "$output/logcat.txt" || true
-  grep -E 'FATAL EXCEPTION|RustStdoutStderr|chromium.*(CONSOLE|ERROR)|PilotTHU|app.pilotthu.client' "$output/logcat.txt" | tail -100 || true
+  if [ -n "${logcat_pid:-}" ]; then
+    kill "$logcat_pid" 2>/dev/null || true
+    wait "$logcat_pid" 2>/dev/null || true
+  fi
+  adb logcat -b crash -d > "$output/crash.txt" || true
+  adb shell dumpsys activity exit-info "$package" > "$output/exits.txt" || true
+  cat "$output/crash.txt" "$output/exits.txt"
+  grep -E 'FATAL EXCEPTION|RustStdoutStderr|chromium.*(CONSOLE|ERROR)|PilotTHU|app.pilotthu.client' "$output/logcat.txt" | tail -140 || true
   adb exec-out screencap -p > "$output/screen.png" || true
 }
 trap save_diagnostics EXIT
 adb install -r "$apk"
 adb logcat -c
+adb logcat -v threadtime -b main -b system -b crash > "$output/logcat.txt" &
+logcat_pid=$!
 adb shell am start -W -n "$package/.MainActivity"
 
 for attempt in {1..12}; do
