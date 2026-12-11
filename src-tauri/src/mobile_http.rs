@@ -60,6 +60,11 @@ struct CookieSession {
 }
 
 impl MobileHttpBridge {
+    #[cfg(target_os = "android")]
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     pub fn new(data_dir: &Path) -> Self {
         let jar_path = data_dir.join("mobile-cookies.json");
         let jar = load_jar(&jar_path);

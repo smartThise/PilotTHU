@@ -15,7 +15,7 @@ async function consumeCommands(invoke: Invoke, runtime: MobileRuntime) {
     }
     if (message) {
       const { id, body } = message;
-      void runtime.command(body).then(packet => packet.payload, () => ({ ok: false, code: "COMMAND_REQUEST_FAILED" }))
+      void runtime.command(body).catch(() => ({ status: 400, payload: { ok: false, code: "COMMAND_REQUEST_FAILED" } }))
         .then(reply => invoke("pilot_android_command_reply", { id, reply })).catch(() => undefined);
     }
   }

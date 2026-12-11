@@ -30,10 +30,16 @@ pub struct CommandRequest {
 
 struct CommandQueue {
     send: mpsc::Sender<CommandRequest>,
-    results: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    results: Mutex<HashMap<u64, oneshot::Sender<CommandReply>>>,
     token: Mutex<Option<String>>,
     next_id: AtomicU64,
     capacity: Semaphore,
+}
+
+#[derive(Deserialize)]
+pub struct CommandReply {
+    status: u16,
+    payload: Value,
 }
 
 pub struct AndroidRuntime {
@@ -42,7 +48,6 @@ pub struct AndroidRuntime {
     queue: Arc<CommandQueue>,
     receive: tokio::sync::Mutex<mpsc::Receiver<CommandRequest>>,
     port: Mutex<Option<u16>>,
-    client: reqwest::Client,
     requests: Mutex<HashMap<String, oneshot::Sender<()>>>,
 }
 
@@ -65,8 +70,6 @@ impl AndroidRuntime {
             }),
             receive: tokio::sync::Mutex::new(receive),
             port: Mutex::new(None),
-            client: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(12)).build().expect("Android campus HTTP client"),
             requests: Mutex::new(HashMap::new()),
         }
     }
@@ -232,7 +235,7 @@ async fn serve(queue: Arc<CommandQueue>, web: Arc<Frontend>, port: u16, request:
         return rejected(StatusCode::SERVICE_UNAVAILABLE, "COMMAND_BUSY");
     }
     match tokio::time::timeout(COMMAND_TIMEOUT, result).await {
-        Ok(Ok(reply)) => packet(StatusCode::OK, reply),
+        Ok(Ok(reply)) => packet(StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), reply.payload),
         _ => {
             if let Ok(mut results) = queue.results.lock() { results.remove(&id); }
             rejected(StatusCode::GATEWAY_TIMEOUT, "COMMAND_TIMEOUT")
@@ -272,7 +275,7 @@ pub async fn pilot_android_command_next(window: WebviewWindow, state: State<'_, 
 }
 
 #[tauri::command]
-pub async fn pilot_android_command_reply(window: WebviewWindow, state: State<'_, AndroidRuntime>, id: u64, reply: Value) -> Result<(), String> {
+pub async fn pilot_android_command_reply(window: WebviewWindow, state: State<'_, AndroidRuntime>, id: u64, reply: CommandReply) -> Result<(), String> {
     require_app(&window)?;
     if let Some(finish) = state.queue.results.lock().map_err(|_| "COMMAND_UNAVAILABLE")?.remove(&id) {
         let _ = finish.send(reply);
@@ -374,7 +377,9 @@ pub struct CampusResponse {
 }
 
 #[tauri::command]
-pub async fn pilot_android_http(window: WebviewWindow, state: State<'_, AndroidRuntime>, request: CampusRequest) -> Result<CampusResponse, String> {
+pub async fn pilot_android_http(window: WebviewWindow, state: State<'_, AndroidRuntime>,
+    network: State<'_, crate::mobile_http::MobileHttpBridge>, request: CampusRequest,
+) -> Result<CampusResponse, String> {
     require_app(&window)?;
     let id = request.request_id.clone();
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -388,7 +393,7 @@ pub async fn pilot_android_http(window: WebviewWindow, state: State<'_, AndroidR
     }
     let result = tokio::select! {
         _ = completed => Err("NETWORK_CANCELLED".into()),
-        response = native_request(&state.client, request) => response,
+        response = native_request(network.client(), request) => response,
     };
     if let Ok(mut requests) = state.requests.lock() { requests.remove(&id); }
     result
