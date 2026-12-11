@@ -954,6 +954,48 @@ test("IFGO uses source-verified opening hours for a calendar draft without block
   assert.equal(older.steps[1].input.at, "opening");
 });
 
+test("IFGO calendar uses the same published interval shown in the answer", async () => {
+  const { parseIfgoPlan, runIfgoPlan } = await import("./ifgoPlan.ts");
+  const { verifyPublishedHours } = await import("./ifgoKnowledgeLookup.ts");
+  const { MOCK_DATA } = await import("./pilotData.ts");
+  const date = "2026-12-11";
+  const sources = [{ title: "食堂", anchor: "紫荆园", path: "/dining", excerpt:
+    "# 紫荆园 早餐 6:30 - 9:00 午餐 11:00 - 13:00 晚餐 17:00 - 19:00" }];
+  const evidence = { venue: "紫荆园", source: 0, opening: "6:30 - 9:00", closing: "17:00 - 19:00" };
+  const result = verifyPublishedHours(evidence, date, sources, "午餐营业时间为 11:00 至 13:00。");
+  assert.deepEqual(result.hours, { date, venue: "紫荆园", opensAt: "11:00", firstClosesAt: "13:00", closesAt: "13:00" });
+  assert.equal(verifyPublishedHours(evidence, date, sources, "午餐营业时间为 10:00–12:00。"), undefined);
+
+  const collect = async (extra = {}) => {
+    const plan = parseIfgoPlan({ s: [
+      ["knowledge", { question: "紫荆园午餐营业时间", hoursOn: date }],
+      ["calendar", { hours: "$a.hours", at: "opening", title: "去吃饭", ...extra }],
+    ] });
+    const cards = {};
+    await runIfgoPlan(plan, {
+      query: "查紫荆园午餐营业时间，然后加日程去吃饭", today: date, now: Date.parse(date),
+      data: MOCK_DATA, signal: new AbortController().signal,
+      lookupKnowledge: async () => ({ sources, hours: result.hours }),
+      read: async () => assert.fail("a calendar draft must not make a write"),
+    }, (id, card) => { cards[id] = card; });
+    return cards.b;
+  };
+  assert.deepEqual((await collect()).card.intent, {
+    kind: "calendar", title: "去吃饭", date, start: "11:00", end: "11:30",
+    location: "紫荆园", allDay: false, publishedHours: true,
+  });
+  assert.equal((await collect({ duration: 180 })).status, "error");
+});
+
+test("campus refresh recognizes a fresh empty timetable or course list despite other failures", async () => {
+  const { campusSnapshotHasFreshData } = await import("./realData.ts");
+  assert.equal(campusSnapshotHasFreshData({ ok: true, schedule: [], errors: { courses: "LEARN_SESSION_UNAVAILABLE" } }), true);
+  assert.equal(campusSnapshotHasFreshData({ ok: true, courses: [], errors: { user: "AUTH_PROBE_UNAVAILABLE" } }), true);
+  assert.equal(campusSnapshotHasFreshData({ ok: true, courses: [{ id: "cached" }], staleLearn: true,
+    schedule: [], errors: { courses: "LEARN_SESSION_UNAVAILABLE", schedule: "NETWORK_REQUEST_FAILED" } }), false);
+  assert.equal(campusSnapshotHasFreshData({ ok: false, schedule: [] }), false);
+});
+
 test("IFGO laundry reads use the device catalog, preserve floors and keep both wings of a shorthand building", async () => {
   const { parseIfgoPlan, runIfgoPlan } = await import("./ifgoPlan.ts");
   const { namedWasherKind, resolveNamedWasherBuilding, washerBuildingMatches, washerReportStale, washerTypeMatches } = await import("./washerData.ts");

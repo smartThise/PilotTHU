@@ -1218,6 +1218,11 @@
 .pt-intents-head .pt-intents-title {
   padding: 0;
 }
+.pt-intents-brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
 .pt-intents-status {
   font-size: 11.5px;
   color: var(--pt-ink-faint);

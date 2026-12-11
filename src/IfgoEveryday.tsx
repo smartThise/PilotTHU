@@ -453,7 +453,7 @@ function IfgoWrite({ intent, allowed, onBusy, onDone, open }: {
   };
   return <>
     <h2>{ui(calendar ? "添加日程" : "写邮件")}</h2>
-    {intent.kind === "calendar" && intent.publishedHours && <p className="ifgo-action-note">
+    {intent.kind === "calendar" && intent.publishedHours && fields.start === intent.start && fields.date === intent.date && fields.location === intent.location && !fields.allDay && <p className="ifgo-action-note">
       {ui("开始时间来自 THUBook 公布的时段，临时调整未核实。")}
     </p>}
     <fieldset className="pr-draft-fields" disabled={state !== "idle"}>

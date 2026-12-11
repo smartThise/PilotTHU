@@ -20,7 +20,7 @@ const CAPABILITIES = {
   "mail": "准备校园邮箱草稿。input: to(必须来自原文), subject, body。只生成草稿。",
   "washers": "查宿舍楼洗衣设备实时状态、空闲和剩余时间。input: building(用户给出的楼栋或简称，保留单元号及东楼、西楼等分区；未指定单元则查整栋), floor(用户指定的楼层整数，区分楼号、单元号和楼层), kind(washer=洗衣机,dryer=烘干机,shoes=洗鞋机,all=全部)。使用现有设备数据源。",
   "read": "查其他信息。input: view(deadlines=作业/homework，files=课件/附件，notices=通知，balance=余额，inbox=邮箱，services=行政办事目录), date, endDate, courseTopic(保留课程或学科名和简称), keyword, upcoming, nextDays。独立查询分步。",
-  "knowledge": "从 THUBook 校园手册查公开知识，包括场所开门、关门时间。input: question(只包含此查询的原始问题及具体场所), hoursOn(后续步骤要使用公布时段的日期 YYYY-MM-DD)。returns: hours(可供日程引用的日期、地点及公布的开门和关门时间)。",
+  "knowledge": "从 THUBook 校园手册查公开知识，包括场所开门、关门时间。input: question(只包含此查询的原始问题及具体场所), hoursOn(后续步骤要使用公布时段的日期 YYYY-MM-DD)。returns: hours(与回答范围一致的日期、地点及公布时段，供日程引用)。",
 } as const;
 type Tool = keyof typeof CAPABILITIES;
 export const IFGO_CAPABILITIES = Object.entries(CAPABILITIES).map(([id, description]) => id + " " + description).join("\n");
@@ -277,10 +277,10 @@ function calendar(input: Values): StepOutput {
     const startMinutes = boundary + (integer(input.delay, 0, 1440) ?? 0);
     const firstEnd = opening ? clockMinutes(hours.firstClosesAt) : null;
     const duration = integer(input.duration, 1, 1440);
-    const endMinutes = Math.min(startMinutes + (duration ?? 30),
-      duration === undefined ? firstEnd ?? 1439 : 1439);
-    if (endMinutes <= startMinutes || (duration !== undefined && endMinutes - startMinutes < duration)) {
-      throw new Error("请确认跨天的日程时间");
+    const requestedEnd = startMinutes + (duration ?? 30);
+    const endMinutes = Math.min(requestedEnd, firstEnd ?? 1439);
+    if (endMinutes <= startMinutes || (duration !== undefined && endMinutes !== requestedEnd)) {
+      throw new Error(firstEnd !== null ? "日程超出手册公布的时段" : "请确认跨天的日程时间");
     }
     return { values: {}, card: { kind: "everyday", intent: {
       kind: "calendar", title: string(input.title) || hours.venue, date, start: asClock(startMinutes), end: asClock(endMinutes),

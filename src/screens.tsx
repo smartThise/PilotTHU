@@ -308,8 +308,8 @@ export interface IfgoView {
   ranked: Array<{ option: { id: string; label: string; sublabel?: string; ref: EntityRef }; prob: number }>;
 }
 
-export function IfgoFog({ label, heading, leaving, inactive = false, onClose, children, className, showLabel = true, dismissOnBackdrop = true }: {
-  label: string; heading?: string; leaving?: boolean; inactive?: boolean; onClose?: () => void; children: ReactNode;
+export function IfgoFog({ label, heading, status, leaving, inactive = false, onClose, children, className, showLabel = true, dismissOnBackdrop = true }: {
+  label: string; heading?: string; status?: string; leaving?: boolean; inactive?: boolean; onClose?: () => void; children: ReactNode;
   className?: string; showLabel?: boolean; dismissOnBackdrop?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -332,7 +332,10 @@ export function IfgoFog({ label, heading, leaving, inactive = false, onClose, ch
         ? <button type="button" className="pilot-ifgo-mist pilot-fog-watermark" aria-label={ui("关闭")} onClick={onClose} />
         : <div className="pilot-ifgo-mist pilot-fog-watermark" aria-hidden="true" />}
       <div className="pilot-ifgo-body">
-        {showLabel && <div className="pilot-ifgo-label">{heading ? <h2 className="pilot-messages-heading">{heading}</h2> : <span className="pilot-ifgo-wordmark">IFGO</span>}</div>}
+        {showLabel && <div className="pilot-ifgo-label">{heading ? <h2 className="pilot-messages-heading">{heading}</h2> : <div className="pt-intents-brand">
+          <span className="pilot-ifgo-wordmark">IFGO</span>
+          {status && !hidden && <span className="pt-intents-status" role="status">{status}</span>}
+        </div>}</div>}
         {children}
       </div>
     </div>
@@ -343,18 +346,20 @@ export function IfgoOverlay({
   ifgo,
   displayOption,
   leaving,
+  status,
   onPick,
   onClose,
 }: {
   ifgo: IfgoView;
   displayOption: (option: IfgoView["ranked"][number]["option"]) => OrbItem;
   leaving?: boolean;
+  status?: string;
   onPick: (option: IfgoView["ranked"][number]["option"]) => void;
   onClose: () => void;
 }) {
   const { visible, viewport, sentinel } = useIfgoFeed(ifgo.ranked.map(item => ({ ...item, id: item.option.id })));
   return (
-    <IfgoFog label={ui("IFGO 建议")} leaving={leaving} onClose={onClose}>
+    <IfgoFog label={ui("IFGO 建议")} status={status} leaving={leaving} onClose={onClose}>
       <div className="pilot-ifgo-feed" data-short={visible.length < 2 || undefined} ref={viewport}>
         {visible.map(({ option }, index) => {
           const { label, path, hint, deadline } = displayOption(option);

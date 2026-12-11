@@ -941,13 +941,21 @@ export function PilotApp() {
   const injectionRef = useRef("");
   injectionRef.current = buildInjectionContext(contextSummary);
 
+  const [modelRequests, setModelRequests] = useState(0);
   const llmEngine = useMemo(() => {
     if (!modelConfig.enabled || !modelConfig.endpoint.trim() || !modelConfig.model.trim()) return null;
+    const transport = createBridgeTransport(modelConfig.timeoutMs);
     return new LlmJevEngine(modelConfig, {
-      transport: createBridgeTransport(modelConfig.timeoutMs),
+      transport: async request => {
+        request.signal?.throwIfAborted();
+        setModelRequests(count => count + 1);
+        try { return await transport(request); }
+        finally { setModelRequests(count => count - 1); }
+      },
       contextProvider: () => injectionRef.current,
     });
   }, [modelConfig]);
+  const modelStatus = modelRequests > 0 ? ui("模型搜索中") : undefined;
 
   const localEverydayAction = useMemo(() => explicitOp ? null : parseEverydayIntent(query), [explicitOp, query]);
   const localCampusAction = useMemo(() => explicitOp ? null : parseCampusIntent(query), [explicitOp, query]);
@@ -2160,6 +2168,7 @@ export function PilotApp() {
                   !orbPlan?.steps.some(step => step.tool === "knowledge" || step.tool === "washers")
                   ? renderKnowledge(orbPresence.content.query, "handbook", 180, true) : undefined}
                 actionBusy={intentBusy}
+                status={orbActive ? modelStatus : undefined}
                 voice={voiceControl}
                 onPick={query.trim() ? pick : pickPrediction}
               />
@@ -2173,7 +2182,7 @@ export function PilotApp() {
 
       {timetablePresence.content && <TimetableIfgo event={timetablePresence.content} data={data} deadlines={deadlineByRef} exams={campusExams}
         leaving={timetablePresence.leaving} onNavigate={openTimetableAction} onClose={() => setTimetableEvent(null)} />}
-      {ifgoPresence.content && <IfgoOverlay ifgo={ifgoPresence.content} displayOption={displayOption} leaving={ifgoPresence.leaving}
+      {ifgoPresence.content && <IfgoOverlay ifgo={ifgoPresence.content} displayOption={displayOption} leaving={ifgoPresence.leaving} status={modelStatus}
         onPick={pickIfgo} onClose={() => setIfgo(null)} />}
       {messagesPresence.content && <CampusMessages data={data} deadlines={deadlineByRef} exams={campusExams} news={newsEntry}
         examsLoading={canLoadMessages && !examEntry && !examRows} newsLoading={canLoadMessages && !newsEntry} leaving={messagesPresence.leaving}
@@ -2263,7 +2272,7 @@ export function PilotApp() {
         <span aria-hidden="true">{refreshing ? "↻" : pullDistance >= REFRESH_PULL_DISTANCE ? "↑" : "↓"}</span>
         {ui(refreshing ? "正在刷新…" : pullDistance >= REFRESH_PULL_DISTANCE ? "松开刷新" : "下拉刷新")}
       </div>}
-      {canRefresh && disconnected && session?.status !== "2fa" && <div className="pilot-connection-alert" role="alert">
+      {canRefresh && disconnected && !refreshing && session?.status !== "2fa" && session?.status !== "logged-out" && <div className="pilot-connection-alert" role="alert">
         <span>{ui("校园连接中断，请下拉刷新")}</span>
         <button type="button" onClick={() => { void requestRefresh(); }} disabled={refreshing}>{ui("刷新")}</button>
       </div>}

@@ -21,7 +21,7 @@ export interface SearchOrbProps {
   onActiveChange: (active: boolean) => void;
   suggestions: OrbItem[];
   results: OrbItem[];
-  /** 意图面板右上角的轻状态字（如「意图理解」「模型重排」「语义理解中……」） */
+  /** 模型请求期间显示在 IFGO 标识旁的状态。 */
   status?: string | null;
   onPick: (id: string) => void;
   actionPanel?: ReactNode;
@@ -134,9 +134,11 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
             if (!actionPanel || (e.target as Element).closest("button")) e.preventDefault();
           }}>
           <div className="pt-intents-head">
-            <span className={typed && !actionPanel ? "pt-intents-title" : "pilot-ifgo-wordmark"}>{typed && !actionPanel ? ui("搜索结果") : "IFGO"}</span>
-            {typed && !actionPanel && searchSummary && <span className="pilot-ifgo-wordmark pt-intent-summary-wordmark">IFGO</span>}
-            {typed && !actionPanel && status && <span key={status} className="pt-intents-status">{status}</span>}
+            {typed && !hasActionPanel && <span className="pt-intents-title">{ui("搜索结果")}</span>}
+            {(!typed || hasActionPanel || searchSummary || status) && <div className="pt-intents-brand">
+              <span className={cx("pilot-ifgo-wordmark", typed && !hasActionPanel && !status && "pt-intent-summary-wordmark")}>IFGO</span>
+              {status && <span className="pt-intents-status" role="status">{status}</span>}
+            </div>}
           </div>
           {actionPanel ? <div key="action" ref={actionScroll} className="pt-intents-scroll pt-intents-scroll--action">{actionPanel}{searchSummary}</div> : <div key={typed ? "results" : "suggestions"} className={typed ? "pt-intents-scroll" : "pilot-ifgo-feed"}
             ref={typed ? undefined : viewport} data-short={!typed && list.length < 2 || undefined}>

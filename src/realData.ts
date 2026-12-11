@@ -820,20 +820,28 @@ export function mapSnapshot(raw: RawSnapshot): PilotData {
   };
 }
 
-export async function fetchRealData(fresh = false, signal?: AbortSignal): Promise<PilotData> {
+export function campusSnapshotHasFreshData(raw: RawSnapshot): boolean {
+  const errors = raw.errors ?? {};
+  return raw.ok === true && (!errors.user && !!raw.user ||
+    !errors.schedule && Array.isArray(raw.schedule) ||
+    !errors.courses && !raw.staleLearn && Array.isArray(raw.courses) ||
+    !errors.card && !!raw.card);
+}
+
+async function fetchRealData(fresh = false, signal?: AbortSignal) {
   const raw = await getJson<RawSnapshot>(`/snapshot${fresh ? "?fresh=1" : ""}`, signal);
   if (!raw.ok) {
     const err = new Error(raw.code ?? "BRIDGE_SNAPSHOT_FAILED") as Error & { session?: RawSession | string };
     err.session = raw.session;
     throw err;
   }
-  return mapSnapshot(raw);
+  return { data: mapSnapshot(raw), campusRead: campusSnapshotHasFreshData(raw) };
 }
 
 export type RealState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; data: PilotData; account: string | null }
+  | { status: "ready"; data: PilotData; account: string | null; campusRead: boolean }
   | { status: "auth"; message: string; account: string | null }
   | { status: "error"; message: string };
 
@@ -878,11 +886,11 @@ export function usePilotData(enabled: boolean): { data: PilotData; state: RealSt
       if (status.state !== "ready") return commit({
         status: "auth", account: status.account, message: status.state === "2fa" ? MSG.twoFactor : MSG.relogin,
       });
-      const data = await fetchRealData(fresh, controller.signal);
+      const { data, campusRead } = await fetchRealData(fresh, controller.signal);
       if (!current()) return { status: "idle" };
       if (!data.sessionOk) return commit({ status: "auth", account: status.account, message: MSG.learn });
       lastLive.current = { data, account: status.account };
-      return commit({ status: "ready", data, account: status.account });
+      return commit({ status: "ready", data, account: status.account, campusRead });
     } catch (error) {
       const err = error as Error & { session?: RawSession | string };
       if (err?.session && reading.current === controller) {

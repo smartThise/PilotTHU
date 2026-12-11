@@ -19,14 +19,26 @@ export type KnowledgeResult = {
 };
 
 const clockPattern = "(上午|下午|中午|晚上?|早上?)?\\s*([01]?\\d|2[0-3]):([0-5]\\d)";
-const interval = new RegExp("^" + clockPattern + "\\s*[-–—~至到]\\s*" + clockPattern + "$", "u");
+const rangePattern = clockPattern + "\\s*[-–—~～至到]\\s*" + clockPattern;
+const interval = new RegExp("^" + rangePattern + "$", "u");
 function clock(part: string | undefined, hour: string, minute: string) {
   const h = Number(hour);
   return String(h + (h < 12 && /下午|晚/.test(part ?? "") ? 12 : 0)).padStart(2, "0") + ":" + minute;
 }
 
+function rangeTimes(match: RegExpMatchArray): [string, string] {
+  return [clock(match[1], match[2]!, match[3]!), clock(match[4], match[5]!, match[6]!)];
+}
+
+function mentionedRanges(text: string): Array<[string, string]> {
+  return [...new Map([...text.matchAll(new RegExp(rangePattern, "gu"))].map(match => {
+    const times = rangeTimes(match);
+    return [times.join("-"), times] as const;
+  })).values()];
+}
+
 /** Derive timestamps from the cited text. The model selects the relevant spans. */
-export function verifyPublishedHours(value: unknown, date: string, evidence: ThubookExcerpt[]) {
+export function verifyPublishedHours(value: unknown, date: string, evidence: ThubookExcerpt[], answer = "") {
   if (!value || typeof value !== "object") return undefined;
   const { venue, source, opening, closing } = value as Record<string, unknown>;
   const index = typeof source === "string" && /^\d{1,2}$/.test(source) ? Number(source) : source;
@@ -41,11 +53,23 @@ export function verifyPublishedHours(value: unknown, date: string, evidence: Thu
   const first = interval.exec(open);
   const last = interval.exec(close);
   if (!first || !last) return undefined;
-  const opensAt = clock(first[1], first[2]!, first[3]!);
-  const firstClosesAt = clock(first[4], first[5]!, first[6]!);
-  const lastOpensAt = clock(last[1], last[2]!, last[3]!);
-  const closesAt = clock(last[4], last[5]!, last[6]!);
+  let [opensAt, firstClosesAt] = rangeTimes(first);
+  const [lastOpensAt, reportedClose] = rangeTimes(last);
+  let closesAt = reportedClose;
   if (opensAt >= firstClosesAt || lastOpensAt >= closesAt || opensAt > lastOpensAt || firstClosesAt > closesAt) return undefined;
+
+  // A single interval stated to the user is the scope of this answer. Ground
+  // it in the same source before reusing it in a dependent calendar draft.
+  const ranges = mentionedRanges(answer);
+  if (ranges.length === 1) {
+    const [answerStart, answerEnd] = ranges[0]!;
+    if (answerEnd <= answerStart || !mentionedRanges(cited.excerpt).some(([start, end]) => start === answerStart && end === answerEnd)) {
+      return undefined;
+    }
+    opensAt = answerStart;
+    firstClosesAt = answerEnd;
+    closesAt = answerEnd;
+  }
   return { hours: { date, venue: venue.trim(), opensAt, firstClosesAt, closesAt }, source: cited };
 }
 
@@ -86,7 +110,7 @@ export async function lookupThubookKnowledge(question: string, {
     }
     signal.throwIfAborted();
     if (!answer) return fallback;
-    const verified = hoursOn ? verifyPublishedHours(answer.hours, hoursOn, sources) : undefined;
+    const verified = hoursOn ? verifyPublishedHours(answer.hours, hoursOn, sources, answer.answer) : undefined;
     const references = answer.sources.map(index => sources[index]!);
     if (verified && !references.includes(verified.source)) references.push(verified.source);
     return { answer: answer.answer, detail: answer.detail, sources: references, hours: verified?.hours };

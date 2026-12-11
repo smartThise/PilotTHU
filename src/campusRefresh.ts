@@ -25,18 +25,13 @@ export function useCampusRefresh(enabled: boolean, session: SessionSnapshot | nu
     const request = Promise.resolve().then(async () => {
       const restored = state.session ? await state.session.refresh(verify) : undefined;
       if (!current.current.enabled) return;
-      if (restored === "2fa") {
+      if (restored === "2fa" || restored === "logged-out") {
         setDisconnected(false);
         return;
       }
-      if (restored === "error" || (restored === "logged-out" && state.session?.user)) {
-        setDisconnected(true);
-        return;
-      }
-      if (restored === "logged-out") return;
       const snapshot = await state.reload();
       if (!current.current.enabled || snapshot.status === "idle") return;
-      if (snapshot.status === "ready") {
+      if (snapshot.status === "ready" && snapshot.campusRead) {
         lastSuccess.current = Date.now();
         setDisconnected(false);
         setRefreshKey(version => version + 1);
