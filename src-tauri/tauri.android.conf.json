@@ -3,7 +3,7 @@
     "resources": {},
     "android": {
       "minSdkVersion": 26,
-      "versionCode": 3
+      "versionCode": 4
     }
   }
 }

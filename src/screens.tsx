@@ -96,8 +96,8 @@ export function Gate({
   const twoFactor = session?.status === "2fa" ? session.twoFactor : null;
   const activeMethod = selectedMethod || twoFactor?.selected || twoFactor?.methods[0]?.type || "";
   const activeMethodInfo = twoFactor?.methods.find(m => m.type === activeMethod);
-  const isMobileNative = platformInfo?.backendMode === "native-mobile";
-  const showForm = Boolean(session) && !isMobileNative;
+  const campusUnavailable = platformInfo?.backendMode === "native-mobile" && platformInfo.os !== "android";
+  const showForm = Boolean(session) && !campusUnavailable;
   const activeField = inactive || leaving || !showForm ? null : twoFactor ? "code" : "username";
 
   useEffect(() => {
@@ -122,7 +122,7 @@ export function Gate({
   };
 
   const title = ui(twoFactor ? "二次验证" : "登录 PilotTHU");
-  const description = isMobileNative
+  const description = campusUnavailable
     ? ui("移动端原生网络传输桥已就绪，完整校园协议直连仍在适配中，当前可先进入离线演示。")
     : twoFactor
       ? activeMethodInfo?.detail || twoFactor.message
@@ -174,6 +174,7 @@ export function Gate({
               </>
             )}
 
+            {session?.error && <p className="pilot-login-error" role="alert">{ui(session.error)}</p>}
             <div className="pilot-login-options">
               <label className="pilot-check">
                 <input type="checkbox" checked={trustDevice} onChange={event => setTrustDevice(event.target.checked)} />
@@ -206,7 +207,7 @@ export function Gate({
         )}
 
         <div className="pilot-login-actions pilot-login-footer">
-          {onRetry && !twoFactor && !busy && !isMobileNative &&
+          {onRetry && !twoFactor && !busy && !campusUnavailable &&
             <button type="button" className="pilot-tool" onClick={onRetry}>{ui("重新连接")}</button>}
           {onBack && <button type="button" className="pilot-tool" onClick={onBack}>{ui("返回")}</button>}
           <button type="button" className="pilot-tool" onClick={onMock}>{ui("离线演示")}</button>

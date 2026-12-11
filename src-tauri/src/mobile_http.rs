@@ -49,8 +49,13 @@ struct StoredCookieEntry {
 
 pub struct MobileHttpBridge {
     client: reqwest::Client,
-    jar: Mutex<CookieStore>,
+    session: Mutex<CookieSession>,
     jar_path: PathBuf,
+}
+
+struct CookieSession {
+    jar: CookieStore,
+    generation: u64,
 }
 
 impl MobileHttpBridge {
@@ -64,12 +69,13 @@ impl MobileHttpBridge {
             .expect("failed to construct rustls reqwest client");
         Self {
             client,
-            jar: Mutex::new(jar),
+            session: Mutex::new(CookieSession { jar, generation: 0 }),
             jar_path,
         }
     }
 
     pub async fn fetch(&self, req: NativeFetchRequest) -> Result<NativeFetchResponse, String> {
+        let generation = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?.generation;
         let mut current_url = Url::parse(req.url.trim()).map_err(|_| "INVALID_URL".to_string())?;
         let mut method = req
             .method
@@ -129,7 +135,7 @@ impl MobileHttpBridge {
                 .timeout(timeout)
                 .headers(extra_headers.clone());
 
-            if let Some(cookie_header) = self.cookie_header_for(&current_url) {
+            if let Some(cookie_header) = self.cookie_header_for(&current_url, generation)? {
                 if let Ok(val) = HeaderValue::from_str(&cookie_header) {
                     builder = builder.header(COOKIE, val);
                 }
@@ -142,7 +148,7 @@ impl MobileHttpBridge {
                 .send()
                 .await
                 .map_err(|_| "NETWORK_REQUEST_FAILED".to_string())?;
-            self.store_response_cookies(&current_url, resp.headers());
+            self.store_response_cookies(&current_url, resp.headers(), generation)?;
 
             let status = resp.status();
             if follow && status.is_redirection() {
@@ -153,7 +159,6 @@ impl MobileHttpBridge {
                     let next_url = current_url
                         .join(loc.trim())
                         .map_err(|_| "INVALID_REDIRECT_URL".to_string())?;
-                    validate_url(&next_url)?;
                     if status.as_u16() == 303
                         || ((status.as_u16() == 301 || status.as_u16() == 302)
                             && method == Method::POST)
@@ -165,6 +170,8 @@ impl MobileHttpBridge {
                     if next_url.origin() != current_url.origin() {
                         extra_headers.remove("authorization");
                     }
+                    validate_url_and_payload(&next_url, payload_bytes.as_deref()
+                        .and_then(|bytes| std::str::from_utf8(bytes).ok()).unwrap_or(""))?;
                     current_url = next_url;
                     redirects += 1;
                     continue;
@@ -188,6 +195,9 @@ impl MobileHttpBridge {
             if bytes.len() > MAX_BODY_BYTES {
                 return Err("RESPONSE_BODY_TOO_LARGE".to_string());
             }
+            if self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?.generation != generation {
+                return Err("AUTH_SESSION_CHANGED".into());
+            }
             let (body, body_base64) = match String::from_utf8(bytes.to_vec()) {
                 Ok(text) => (text, None),
                 Err(_) => (
@@ -205,33 +215,61 @@ impl MobileHttpBridge {
         }
     }
 
-    fn cookie_header_for(&self, url: &Url) -> Option<String> {
-        let guard = self.jar.lock().ok()?;
+    fn cookie_header_for(&self, url: &Url, generation: u64) -> Result<Option<String>, String> {
+        let guard = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?;
+        if guard.generation != generation {
+            return Err("AUTH_SESSION_CHANGED".into());
+        }
         let pairs: Vec<String> = guard
+            .jar
             .get_request_values(url)
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
-        if pairs.is_empty() {
-            None
-        } else {
-            Some(pairs.join("; "))
-        }
+        Ok((!pairs.is_empty()).then(|| pairs.join("; ")))
     }
 
-    fn store_response_cookies(&self, url: &Url, headers: &HeaderMap) {
+    fn store_response_cookies(&self, url: &Url, headers: &HeaderMap, generation: u64) -> Result<(), String> {
+        let mut guard = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?;
+        if guard.generation != generation {
+            return Err("AUTH_SESSION_CHANGED".into());
+        }
         let mut changed = false;
-        if let Ok(mut guard) = self.jar.lock() {
-            for val in headers.get_all(SET_COOKIE) {
-                if let Ok(raw) = val.to_str() {
-                    if guard.parse(raw, url).is_ok() {
-                        changed = true;
-                    }
+        for val in headers.get_all(SET_COOKIE) {
+            if let Ok(raw) = val.to_str() {
+                if guard.jar.parse(raw, url).is_ok() {
+                    changed = true;
                 }
             }
-            if changed {
-                let _ = save_jar(&self.jar_path, &guard);
-            }
         }
+        if changed {
+            let _ = save_jar(&self.jar_path, &guard.jar);
+        }
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        let mut guard = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?;
+        guard.generation += 1;
+        guard.jar.clear();
+        save_jar(&self.jar_path, &guard.jar).map_err(|_| "SESSION_STORAGE_FAILED".into())
+    }
+
+    fn seed_info(&self, url: &str, path: &str, pair: &str) -> Result<(), String> {
+        const INFO_PROXY_PATH: &str = "/https/77726476706e69737468656265737421f9f9479369247b59700f81b9991b2631506205de/";
+        let url = Url::parse(url).map_err(|_| "INVALID_URL")?;
+        validate_url(&url)?;
+        let permitted = matches!((url.host_str(), path),
+            (Some("info.tsinghua.edu.cn"), "/") | (Some("webvpn.tsinghua.edu.cn"), INFO_PROXY_PATH));
+        let name = pair.split_once('=').map(|(name, _)| name).unwrap_or("");
+        if !permitted || url.path() != path || pair.len() > 8192
+            || !pair.bytes().all(|c| c.is_ascii_graphic() && c != b';')
+            || name.is_empty() || name == "wengine_vpn_ticket" || name.starts_with("show_")
+        {
+            return Err("INFO_COOKIE_REJECTED".into());
+        }
+        let mut guard = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?;
+        guard.jar.parse(&format!("{pair}; Path={path}; Secure"), &url).map_err(|_| "INFO_COOKIE_REJECTED")?;
+        save_jar(&self.jar_path, &guard.jar).map_err(|_| "SESSION_STORAGE_FAILED".into())
     }
 }
 
@@ -322,6 +360,18 @@ pub async fn pilot_native_fetch(
     request: NativeFetchRequest,
 ) -> Result<NativeFetchResponse, String> {
     bridge.fetch(request).await
+}
+
+#[tauri::command]
+pub fn pilot_native_clear_session(bridge: tauri::State<'_, MobileHttpBridge>) -> Result<(), String> {
+    bridge.clear()
+}
+
+#[tauri::command]
+pub fn pilot_native_seed_info(
+    bridge: tauri::State<'_, MobileHttpBridge>, url: String, path: String, pair: String,
+) -> Result<(), String> {
+    bridge.seed_info(&url, &path, &pair)
 }
 
 #[cfg(test)]

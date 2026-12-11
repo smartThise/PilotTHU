@@ -5,6 +5,8 @@ commands.allow = [
     "pilot_platform_info",
     "pilot_service_web",
     "pilot_native_fetch",
+    "pilot_native_clear_session",
+    "pilot_native_seed_info",
     "pilot_speech_supported",
     "pilot_speech_authorize",
     "pilot_speech_start",
@@ -18,4 +20,5 @@ commands.allow = [
     "pilot_android_sync",
     "pilot_android_take_target",
     "pilot_android_capsule_status",
+    "pilot_android_credentials",
 ]

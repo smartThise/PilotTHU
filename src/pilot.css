@@ -565,11 +565,19 @@ body {
 .pilot-timetable .pt-week-slot-loc {
   font-size: clamp(9px, 1vw, 12px);
 }
+@media (max-width: 600px), (max-width: 950px) and (pointer: coarse) {
+  .pilot-timetable .pt-week {
+    --pt-week-slot-inset: 1px;
+    column-gap: 2px;
+  }
+  .pilot-timetable .pt-week-all-day { padding-inline: var(--pt-week-slot-inset); }
+  .pilot-timetable .pt-week-alert { inset-inline-end: -2px; }
+}
 @media (max-width: 600px) {
   .pilot-timetable .pt-week {
     --pt-week-axis-width: 29px;
     --pt-axis-hour-size: 28px;
-    gap: 3px;
+    row-gap: 3px;
   }
   .pilot-timetable .pt-week-head {
     flex-direction: column;
@@ -1168,6 +1176,7 @@ button.pilot-event-title { cursor: pointer; }
   display: grid;
   gap: 12px;
 }
+.pilot-login-error { margin: 0; color: var(--pt-danger, #b91d31); }
 .pilot-login-options {
   display: flex;
   flex-wrap: wrap;

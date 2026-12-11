@@ -440,6 +440,8 @@ pub fn run() {
             pilot_platform_info,
             pilot_service_web,
             mobile_http::pilot_native_fetch,
+            mobile_http::pilot_native_clear_session,
+            mobile_http::pilot_native_seed_info,
             speech::pilot_speech_supported,
             speech::pilot_speech_authorize,
             speech::pilot_speech_start,
@@ -452,7 +454,8 @@ pub fn run() {
             device_permissions::pilot_permission_settings,
             device_permissions::pilot_android_sync,
             device_permissions::pilot_android_take_target,
-            device_permissions::pilot_android_capsule_status
+            device_permissions::pilot_android_capsule_status,
+            device_permissions::pilot_android_credentials
         ])
         .setup(|app| {
             let data_dir = pilot_data_dir(app);

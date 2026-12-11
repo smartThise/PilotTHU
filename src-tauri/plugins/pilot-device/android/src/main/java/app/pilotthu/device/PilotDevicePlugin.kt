@@ -17,6 +17,9 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.View
+import android.view.WindowInsets
+import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
@@ -33,9 +36,49 @@ import org.json.JSONObject
 ])
 class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
     private val prefs = host.getSharedPreferences("pilot_permission_requests", 0)
+    private val campusVault = CampusCredentialVault(host)
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     @Volatile private var transcript = ""
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        host.runOnUiThread {
+            val content = host.findViewById<View>(android.R.id.content)
+            content.setOnApplyWindowInsetsListener { view, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+                    val bars = insets.getInsets(types)
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    WindowInsets.CONSUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                    @Suppress("DEPRECATION")
+                    insets.consumeSystemWindowInsets()
+                }
+            }
+            content.post { content.requestApplyInsets() }
+        }
+    }
+
+    @Command fun campusCredentials(invoke: Invoke) {
+        try {
+            val args = JSONObject(invoke.getRawArgs())
+            val value = synchronized(campusVault) {
+                when (args.getString("action")) {
+                    "read" -> campusVault.read()
+                    "write" -> { campusVault.write(args.getString("value")); null }
+                    "clear" -> { campusVault.clear(); null }
+                    else -> throw IllegalArgumentException()
+                }
+            }
+            invoke.resolve(JSObject().put("value", value ?: JSONObject.NULL))
+        } catch (_: Exception) {
+            invoke.reject("ANDROID_CREDENTIAL_STORAGE_FAILED")
+        }
+    }
 
     private fun allowed(permission: String) = host.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     private fun status(invoke: Invoke, value: String) = invoke.resolve(JSObject().put("status", value))

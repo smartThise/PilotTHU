@@ -276,7 +276,8 @@ export function PilotApp() {
     }
   }, []);
   const { data: baseData, state: real, reload } = usePilotData(wantReal);
-  const canRefresh = wantReal && platformInfo?.backendMode !== "native-mobile";
+  const campusAvailable = platformInfo?.backendMode !== "native-mobile" || platformInfo.os === "android";
+  const canRefresh = wantReal && campusAvailable;
   const { requestRefresh, refreshing, disconnected, refreshKey, setDisconnected } = useCampusRefresh(canRefresh, session, reload);
   const pullDistance = usePullToRefresh(root, !guideVisible && canRefresh && !refreshing && session?.status !== "2fa", requestRefresh);
   const [hwDetails, setHwDetails] = useState<Record<string, HomeworkDetailPatch | "error">>({});
@@ -1922,7 +1923,7 @@ export function PilotApp() {
 
   return (
     <div ref={root} className="pt-root pilot-shell">
-      <RealSessionHost enabled={wantReal && platformInfo?.backendMode !== "native-mobile"} onSession={setSession} onAuthenticated={() => {
+      <RealSessionHost enabled={wantReal && campusAvailable} onSession={setSession} onAuthenticated={() => {
         setDisconnected(false);
         setReloginRequested(false);
         void reload();
@@ -2197,7 +2198,7 @@ export function PilotApp() {
           platformInfo={platformInfo}
           user={mode === "real" ? session?.user ?? data.account ?? (real.status === "ready" ? real.account : null) : "离线演示"}
           accountNote={
-            platformInfo?.backendMode === "native-mobile"
+            !campusAvailable
               ? `移动端原生模式 (${platformInfo.os}), 校园协议适配器待接入`
               : mode === "real"
                 ? "PilotTHU 独立会话"
@@ -2282,7 +2283,7 @@ export function PilotApp() {
         onStep={setGuideStep}
         onFinish={finishGuide}
         signedIn={wantReal && session?.status === "ready"}
-        canSignIn={platformInfo?.backendMode !== "native-mobile"}
+        canSignIn={campusAvailable}
         onSignIn={pauseGuideForLogin}
         onConnectionChanged={() => { void reload(); }}
         learningSync={learningSync}

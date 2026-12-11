@@ -305,7 +305,8 @@ export function WeekGrid({ spec, host }: AtomProps) {
                   instant={instant} style={{
                     position: "absolute", top: position(start),
                     height: instant ? undefined : `${(end - start) / duration * 100}%`,
-                    left: `calc(${lane / lanes * 100}% + 2px)`, width: `calc(${100 / lanes}% - 4px)`,
+                    left: `calc(${lane / lanes * 100}% + var(--pt-week-slot-inset, 2px))`,
+                    width: `calc(${100 / lanes}% - 2 * var(--pt-week-slot-inset, 2px))`,
                   }} />
               ))}
               {showClock && index === todayIndex && <span className="pt-week-now" style={{top: position(now!)}} aria-hidden="true" />}

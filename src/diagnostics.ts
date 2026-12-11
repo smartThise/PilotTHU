@@ -1,3 +1,5 @@
+import { isAndroidRuntime } from "./runtimeBridge.ts";
+
 interface Diagnostic {
   at: string;
   operation: string;
@@ -96,7 +98,9 @@ function operationFor(input: string, operation?: string) {
 export async function pilotFetch(input: string, init?: RequestInit, operation?: string) {
   const source = operationFor(input, operation);
   try {
-    const response = await fetch(input, init);
+    const response = isAndroidRuntime() && input.startsWith("/__pilot/real/")
+      ? await (await import("./mobileCampus.ts")).mobileCampusFetch(input, init)
+      : await fetch(input, init);
     if (!response.ok) reportPilotError(source, undefined, response.status);
     if (!response.ok) notifyCampusDisconnect(source, undefined, response.status);
     const parse = response.json.bind(response);

@@ -5,7 +5,7 @@ apk=${1:?Pass the signed APK}
 output=${2:?Pass a directory for startup diagnostics}
 package=app.pilotthu.client
 if [ "$#" -eq 3 ]; then
-  if bash "$0" "$3" "$output/original"; then
+  if PILOT_CHECK_LOGIN=0 bash "$0" "$3" "$output/original"; then
     echo 'The original APK opened in this emulator'
   fi
   adb shell am force-stop "$package"
@@ -30,13 +30,89 @@ adb logcat -v threadtime -b main -b system -b crash > "$output/logcat.txt" &
 logcat_pid=$!
 adb shell am start -W -n "$package/.MainActivity"
 
+dump_window() {
+  timeout 8s adb shell uiautomator dump /sdcard/pilot-startup.xml >/dev/null 2>&1 &&
+    adb pull /sdcard/pilot-startup.xml "$1" >/dev/null
+}
+
+check_login() {
+  if grep -q 'Created by OneTHU Founder' "$output/window.xml"; then
+    local skip
+    skip=$(python3 - "$output/window.xml" <<'PYUI'
+import re, sys, xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).iter("node"):
+    text = node.get("text", "") + " " + node.get("content-desc", "")
+    if "跳过导引" in text or "Skip" in text:
+        x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+        if x < right and y < bottom:
+            print((x + right) // 2, (y + bottom) // 2)
+            break
+else:
+    sys.exit("Skip onboarding button was not visible")
+PYUI
+)
+    read -r x y <<< "$skip"
+    adb shell input tap "$x" "$y"
+  fi
+
+  local attempt fields
+  for attempt in {1..10}; do
+    if dump_window "$output/login.xml" &&
+       grep -Eq '登录 PilotTHU|Sign in to PilotTHU|清华统一身份认证|Tsinghua single sign-on' "$output/login.xml"; then
+      fields=$(python3 - "$output/login.xml" <<'PYUI'
+import re, sys, xml.etree.ElementTree as ET
+
+def bounds(node):
+    return list(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+webview = next((n for n in nodes if n.get("class") == "android.webkit.WebView"), None)
+if webview is None:
+    sys.exit("PilotTHU WebView is absent")
+_, top, _, bottom = bounds(webview)
+if top <= 0 or bottom <= top:
+    sys.exit(f"Invalid safe-area WebView bounds: {webview.get('bounds')}")
+edit = [n for n in nodes if n.get("class") == "android.widget.EditText"]
+if len(edit) < 2 or not any(n.get("password") == "true" for n in edit):
+    sys.exit("Account and password fields were not exposed")
+for node in edit[:2]:
+    x, y, right, low = bounds(node)
+    if not top <= y < low <= bottom or x >= right:
+        sys.exit(f"Login field is clipped: {node.get('bounds')}")
+x, y, right, low = bounds(edit[0])
+print((x + right) // 2, (y + low) // 2)
+PYUI
+) || return 1
+      break
+    fi
+    sleep 2
+  done
+  if [ -z "${fields:-}" ]; then
+    echo 'The campus login screen was not visible' >&2
+    return 1
+  fi
+  read -r x y <<< "$fields"
+  adb shell input tap "$x" "$y"
+  adb shell input text 2026000001
+  for attempt in {1..5}; do
+    if dump_window "$output/login-typing.xml" && grep -q 'text="2026000001"' "$output/login-typing.xml"; then
+      adb exec-out screencap -p > "$output/login-typing.png"
+      echo 'Campus login fields are accessible and accept typing inside the system insets'
+      return 0
+    fi
+    sleep 2
+  done
+  echo 'Could not type into the campus login form' >&2
+  return 1
+}
+
 for attempt in {1..12}; do
   if adb shell pidof "$package" &&
-     timeout 8s adb shell uiautomator dump /sdcard/pilot-startup.xml >/dev/null 2>&1 &&
-     adb pull /sdcard/pilot-startup.xml "$output/window.xml" >/dev/null &&
+     dump_window "$output/window.xml" &&
      grep -q 'package="app.pilotthu.client"' "$output/window.xml" &&
      grep -Eq 'Created by OneTHU Founder|搜索或描述你的需求|Search or describe|学号|Student ID' "$output/window.xml"; then
     echo 'PilotTHU rendered its first screen'
+    if [ "${PILOT_CHECK_LOGIN:-0}" = 1 ]; then check_login; fi
     exit 0
   fi
   sleep 3

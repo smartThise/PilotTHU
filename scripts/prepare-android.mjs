@@ -32,7 +32,10 @@ const readyManifest = manifest
     : application.replace(launcherIcon, `${launcherIcon}\n        android:roundIcon="@mipmap/ic_launcher"`))
   .replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, activity => activity.includes("android:icon=")
     ? activity
-    : activity.replace('android:name=".MainActivity"', `android:name=".MainActivity"\n            ${launcherIcon}`));
+    : activity.replace('android:name=".MainActivity"', `android:name=".MainActivity"\n            ${launcherIcon}`))
+  .replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, activity =>
+    activity.replace(/\s+android:windowSoftInputMode="[^"]*"/, "")
+      .replace('android:name=".MainActivity"', 'android:name=".MainActivity"\n            android:windowSoftInputMode="adjustResize"'));
 if (readyManifest !== manifest) await writeFile(manifestFile, readyManifest);
 
 // Tauri's Android PluginManager creates a Jackson ObjectMapper during Activity

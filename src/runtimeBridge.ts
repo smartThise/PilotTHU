@@ -19,10 +19,15 @@ export interface NativeFetchResponse {
   url: string;
   headers: Record<string, string>;
   body: string;
+  bodyBase64?: string;
 }
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function isAndroidRuntime(): boolean {
+  return isTauriRuntime() && /\bAndroid\b/i.test(navigator.userAgent);
 }
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -67,4 +72,16 @@ export async function pilotNativeFetch(request: NativeFetchRequest): Promise<Nat
     throw new Error("NATIVE_FETCH_UNAVAILABLE");
   }
   return tauriInvoke<NativeFetchResponse>("pilot_native_fetch", { request });
+}
+
+export function clearNativeCampusSession(): Promise<void> {
+  return tauriInvoke("pilot_native_clear_session");
+}
+
+export function seedNativeInfoCookie(url: string, pair: string, path: string): Promise<void> {
+  return tauriInvoke("pilot_native_seed_info", { url, pair, path });
+}
+
+export function androidCampusCredentials(action: "read" | "write" | "clear", value?: string): Promise<string | null> {
+  return tauriInvoke("pilot_android_credentials", { action, value });
 }

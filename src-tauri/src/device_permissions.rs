@@ -306,3 +306,24 @@ pub async fn pilot_android_capsule_status(window: tauri::WebviewWindow) -> Strin
         "unsupported".into()
     }
 }
+
+#[tauri::command]
+pub async fn pilot_android_credentials(
+    window: tauri::WebviewWindow, action: String, value: Option<String>,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        if window.label() != "main" || window.url().ok().and_then(|url| url.host_str().map(str::to_owned)).as_deref() != Some("tauri.localhost") {
+            return Err("ANDROID_CREDENTIAL_ACCESS_DENIED".into());
+        }
+        let reply: AndroidValue<Option<String>> = tauri_plugin_pilot_device::call(
+            &window, "campusCredentials", serde_json::json!({ "action": action, "value": value }),
+        ).await.map_err(|_| "ANDROID_CREDENTIAL_STORAGE_FAILED".to_string())?;
+        Ok(reply.value)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (window, action, value);
+        Err("ANDROID_CREDENTIAL_STORAGE_UNAVAILABLE".into())
+    }
+}
