@@ -36,6 +36,10 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return mod.invoke<T>(cmd, args);
 }
 
+export function saveAndroidFile(path: string, name: string): Promise<boolean> {
+  return tauriInvoke("pilot_save_android_file", { path, name });
+}
+
 export function startAndroidBackend(): Promise<void> {
   return tauriInvoke("pilot_start_android_backend");
 }

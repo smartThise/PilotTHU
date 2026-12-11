@@ -4,6 +4,7 @@ description = "Allows the main PilotTHU webview to use the desktop and mobile ru
 commands.allow = [
     "pilot_platform_info",
     "pilot_start_android_backend",
+    "pilot_save_android_file",
     "pilot_service_web",
     "pilot_native_fetch",
     "pilot_native_clear_session",

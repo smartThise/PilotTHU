@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { PilotApp } from "./PilotApp.tsx";
 import { reportPilotError } from "./diagnostics.ts";
 import { isAndroidRuntime, startAndroidBackend } from "./runtimeBridge.ts";
-import { getUiLocale, registerUiEnglish } from "@pilotthu/gui";
+import { getUiLocale, registerUiEnglish, ui } from "@pilotthu/gui";
 import { UI_ENGLISH } from "./i18n/english.ts";
 import { ONETHU_ENGLISH } from "./i18n/onethuEnglish.ts";
 import "@pilotthu/gui/tokens.css";
@@ -24,14 +24,14 @@ window.addEventListener("error", event => reportPilotError("app.runtime", event.
 window.addEventListener("unhandledrejection", event => reportPilotError("app.promise", event.reason));
 if (root && isAndroidRuntime() && location.hostname === "tauri.localhost") {
   const start = () => {
-    root.textContent = "正在启动 PilotTHU…";
+    root.textContent = ui("正在启动 PilotTHU…");
     void startAndroidBackend().catch(error => {
       reportPilotError("app.android-backend", error);
-      root.textContent = "校园服务启动失败。";
+      root.textContent = ui("校园服务启动失败。");
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "pt-pill";
-      retry.textContent = "重试";
+      retry.textContent = ui("重试");
       retry.onclick = start;
       root.append(document.createElement("br"), retry);
     });

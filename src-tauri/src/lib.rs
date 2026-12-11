@@ -36,7 +36,20 @@ async fn pilot_service_web(
     service: String,
     action: String,
 ) -> Result<Option<String>, String> {
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        if android_backend_url(&window).is_none() {
+            return Err("SERVICE_WEB_UNAUTHORIZED".into());
+        }
+        #[derive(serde::Deserialize)]
+        struct Reply { value: Option<String> }
+        let result: Reply = tauri_plugin_pilot_device::call(
+            &window, "serviceWeb", serde_json::json!({ "service": service, "action": action }),
+        ).await.map_err(|_| "SERVICE_WEB_UNAVAILABLE".to_string())?;
+        Ok(result.value)
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
     {
         let _ = (app, window, service, action);
         return Err("SERVICE_WEB_UNAVAILABLE".into());
@@ -430,6 +443,42 @@ struct AndroidBackend {
     data_dir: PathBuf,
 }
 
+#[cfg(target_os = "android")]
+fn android_backend_url(window: &tauri::WebviewWindow) -> Option<url::Url> {
+    let current = window.url().ok()?;
+    let state = window.state::<AndroidBackend>();
+    let port = state.port.load(std::sync::atomic::Ordering::Acquire);
+    (window.label() == "main" && port != 0 && current.scheme() == "http" &&
+        current.host_str() == Some("127.0.0.1") && current.port() == Some(port)).then_some(current)
+}
+
+#[tauri::command]
+async fn pilot_save_android_file(
+    window: tauri::WebviewWindow,
+    path: String,
+    name: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        let base = android_backend_url(&window).ok_or("ANDROID_FILE_ACCESS_DENIED")?;
+        let target = base.join(&path).map_err(|_| "ANDROID_FILE_URL_INVALID")?;
+        if target.origin() != base.origin() || !target.path().starts_with("/__pilot/file/") {
+            return Err("ANDROID_FILE_URL_INVALID".into());
+        }
+        #[derive(serde::Deserialize)]
+        struct Reply { value: bool }
+        let result: Reply = tauri_plugin_pilot_device::call(
+            &window, "saveBackendFile", serde_json::json!({ "url": target.as_str(), "name": name }),
+        ).await.map_err(|_| "ANDROID_FILE_SAVE_FAILED".to_string())?;
+        Ok(result.value)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (window, path, name);
+        Err("ANDROID_FILE_UNAVAILABLE".into())
+    }
+}
+
 #[tauri::command]
 async fn pilot_start_android_backend(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "android")]
@@ -511,6 +560,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pilot_platform_info,
             pilot_start_android_backend,
+            pilot_save_android_file,
             pilot_service_web,
             mobile_http::pilot_native_fetch,
             mobile_http::pilot_native_clear_session,

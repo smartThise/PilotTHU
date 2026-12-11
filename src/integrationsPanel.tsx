@@ -96,7 +96,7 @@ function RainQr({ onConnected, onFailure }: { onConnected: () => void; onFailure
 }
 
 function WebLogin({ service, onConnected, onFailure }: { service: WebService; onConnected: () => void; onFailure?: () => void }) {
-  const nativeDesktop = isTauriRuntime() && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const canCaptureWebLogin = isTauriRuntime() && !/iPhone|iPad|iPod/i.test(navigator.userAgent);
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
@@ -107,7 +107,7 @@ function WebLogin({ service, onConnected, onFailure }: { service: WebService; on
   useEffect(() => () => {
     if (opened) void pilotServiceWeb(service, "close").catch(() => undefined);
   }, [opened, service]);
-  if (!nativeDesktop) {
+  if (!canCaptureWebLogin) {
     return <a className="pilot-tool" href={WEB_LOGIN[service]} target="_blank" rel="noreferrer">{ui("打开官方网页登录")}</a>;
   }
   const open = async () => {

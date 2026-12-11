@@ -2,6 +2,7 @@ package app.pilotthu.device
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,7 +21,14 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.View
 import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
@@ -30,6 +38,8 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 @TauriPlugin(permissions = [
     Permission(alias = "notification", strings = [Manifest.permission.POST_NOTIFICATIONS]),
@@ -98,6 +108,128 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
                 invoke.resolve(JSObject().put("node", node.absolutePath).put("runtime", runtime.absolutePath))
             } catch (_: Exception) {
                 invoke.reject("ANDROID_BACKEND_PREPARE_FAILED")
+            }
+        }.start()
+    }
+
+    private var serviceLogin: Dialog? = null
+    private var loginService: String? = null
+
+    @Command fun serviceWeb(invoke: Invoke) {
+        val args = JSONObject(invoke.getRawArgs())
+        val service = args.getString("service")
+        val entry = when (service) {
+            "cloud" -> "https://cloud.tsinghua.edu.cn/profile/"
+            "yuketang" -> "https://pro.yuketang.cn/web"
+            else -> { invoke.reject("SERVICE_WEB_INVALID"); return }
+        }
+        host.runOnUiThread {
+            try {
+                when (args.getString("action")) {
+                    "open" -> {
+                        serviceLogin?.dismiss()
+                        val dialog = Dialog(host, android.R.style.Theme_Material_Light_NoActionBar)
+                        val panel = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+                        val page = WebView(host).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val target = request.url
+                                    val domain = target.host.orEmpty().lowercase()
+                                    if (target.scheme != "https" || target.encodedUserInfo != null) return true
+                                    return if (service == "cloud") {
+                                        domain !in setOf("cloud.tsinghua.edu.cn", "id.tsinghua.edu.cn", "auth.tsinghua.edu.cn")
+                                    } else {
+                                        domain != "open.weixin.qq.com" && domain != "yuketang.cn" &&
+                                            !domain.endsWith(".yuketang.cn") && domain != "xuetangx.com" &&
+                                            !domain.endsWith(".xuetangx.com")
+                                    }
+                                }
+                            }
+                        }
+                        panel.addView(Button(host).apply {
+                            text = if (host.resources.configuration.locales[0].language == "zh") "返回 PilotTHU" else "Back to PilotTHU"
+                            setOnClickListener { dialog.dismiss() }
+                        })
+                        panel.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
+                        dialog.setContentView(panel)
+                        dialog.setOnDismissListener {
+                            page.stopLoading()
+                            panel.removeView(page)
+                            page.destroy()
+                            if (serviceLogin === dialog) serviceLogin = null
+                        }
+                        serviceLogin = dialog
+                        loginService = service
+                        dialog.show()
+                        page.loadUrl(entry)
+                        invoke.resolve(JSObject().put("value", JSONObject.NULL))
+                    }
+                    "read" -> {
+                        check(loginService == service)
+                        val cookie = CookieManager.getInstance().getCookie(entry)
+                        if (cookie.isNullOrBlank()) invoke.reject("SERVICE_WEB_SESSION_REQUIRED")
+                        else invoke.resolve(JSObject().put("value", cookie))
+                    }
+                    "close" -> {
+                        if (loginService == service) {
+                            serviceLogin?.dismiss()
+                            loginService = null
+                        }
+                        invoke.resolve(JSObject().put("value", JSONObject.NULL))
+                    }
+                    else -> invoke.reject("SERVICE_WEB_INVALID")
+                }
+            } catch (_: Exception) {
+                invoke.reject("SERVICE_WEB_UNAVAILABLE")
+            }
+        }
+    }
+
+    @Command fun saveBackendFile(invoke: Invoke) = host.runOnUiThread {
+        val args = JSONObject(invoke.getRawArgs())
+        val name = args.getString("name").replace(Regex("""[/\\\p{Cntrl}]"""), "_").take(240)
+        try {
+            val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, name)
+            }
+            startActivityForResult(invoke, picker, "saveBackendFileResult")
+        } catch (_: Exception) {
+            invoke.reject("ANDROID_FILE_PICKER_UNAVAILABLE")
+        }
+    }
+
+    @ActivityCallback fun saveBackendFileResult(invoke: Invoke, activity: ActivityResult) {
+        val destination = activity.data?.data
+        if (activity.resultCode != Activity.RESULT_OK || destination == null) {
+            invoke.resolve(JSObject().put("value", false))
+            return
+        }
+        val url = JSONObject(invoke.getRawArgs()).getString("url")
+        val cookie = CookieManager.getInstance().getCookie(url)
+        Thread {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 12000
+                connection.readTimeout = 45000
+                if (cookie != null) connection.setRequestProperty("Cookie", cookie)
+                check(connection.responseCode in 200..299)
+                connection.inputStream.use { source ->
+                    checkNotNull(host.contentResolver.openOutputStream(destination, "w")).use { output ->
+                        source.copyTo(output)
+                    }
+                }
+                invoke.resolve(JSObject().put("value", true))
+            } catch (_: Exception) {
+                invoke.reject("ANDROID_FILE_SAVE_FAILED")
+            } finally {
+                connection.disconnect()
             }
         }.start()
     }
