@@ -7,6 +7,13 @@ on:
         description: Test the published ARM64 APK
         type: boolean
         default: false
+      native_target:
+        description: Architecture for a fresh Android build
+        type: choice
+        default: x86_64
+        options:
+          - x86_64
+          - aarch64
   push:
     branches:
       - codex/pilot-android-startup
@@ -34,10 +41,11 @@ jobs:
           java-version: 17
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-linux-android
+          targets: ${{ inputs.native_target == 'aarch64' && 'aarch64-linux-android' || 'x86_64-linux-android' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          cache-on-failure: true
       - name: Install Android build tools
         run: |
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -48,7 +56,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
       - run: pnpm tauri:android:init --ci
-      - run: pnpm tauri:android:build --apk --target x86_64 --ci
+      - run: pnpm tauri:android:build --apk --target "$NATIVE_TARGET" --ci
+        env:
+          NATIVE_TARGET: ${{ inputs.native_target == 'aarch64' && 'aarch64' || 'x86_64' }}
+          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384
+      - name: Save unsigned ARM64 APK
+        if: ${{ inputs.native_target == 'aarch64' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-android-arm64-unsigned
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*-unsigned.apk
       - name: Sign emulator APK and inspect launcher
         run: |
           bt="$ANDROID_HOME/build-tools/36.0.0"
