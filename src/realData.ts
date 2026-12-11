@@ -811,7 +811,7 @@ export function mapSnapshot(raw: RawSnapshot): PilotData {
     card,
     schedule,
     /* 会话已 ready 且任一校园域取到了真数据就放行，不在网络学堂单个接口抖动时把整站锁死 */
-    sessionOk: !errors.courses || hasAnyDomain,
+    sessionOk: !errors.courses || hasAnyDomain || campusSnapshotHasFreshData(raw),
     cloudConnected,
     account: raw.user?.name?.trim() || (typeof raw.session === "object" ? raw.session?.account : null) || null,
     missing: missingOf(raw),

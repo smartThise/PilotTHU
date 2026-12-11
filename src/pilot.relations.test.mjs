@@ -988,8 +988,10 @@ test("IFGO calendar uses the same published interval shown in the answer", async
 });
 
 test("campus refresh recognizes a fresh empty timetable or course list despite other failures", async () => {
-  const { campusSnapshotHasFreshData } = await import("./realData.ts");
-  assert.equal(campusSnapshotHasFreshData({ ok: true, schedule: [], errors: { courses: "LEARN_SESSION_UNAVAILABLE" } }), true);
+  const { campusSnapshotHasFreshData, mapSnapshot } = await import("./realData.ts");
+  const emptyWeek = { ok: true, schedule: [], errors: { courses: "LEARN_SESSION_UNAVAILABLE" } };
+  assert.equal(campusSnapshotHasFreshData(emptyWeek), true);
+  assert.equal(mapSnapshot(emptyWeek).sessionOk, true);
   assert.equal(campusSnapshotHasFreshData({ ok: true, courses: [], errors: { user: "AUTH_PROBE_UNAVAILABLE" } }), true);
   assert.equal(campusSnapshotHasFreshData({ ok: true, courses: [{ id: "cached" }], staleLearn: true,
     schedule: [], errors: { courses: "LEARN_SESSION_UNAVAILABLE", schedule: "NETWORK_REQUEST_FAILED" } }), false);

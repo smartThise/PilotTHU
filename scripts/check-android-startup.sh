@@ -5,7 +5,7 @@ apk=${1:?Pass the signed APK}
 output=${2:?Pass a directory for startup diagnostics}
 package=app.pilotthu.client
 if [ "$#" -eq 3 ]; then
-  if PILOT_CHECK_LOGIN=0 bash "$0" "$3" "$output/original"; then
+  if PILOT_CHECK_LOGIN=0 PILOT_CHECK_SHARED_BACKEND=0 bash "$0" "$3" "$output/original"; then
     echo 'The original APK opened in this emulator'
   fi
   adb shell am force-stop "$package"
@@ -113,8 +113,15 @@ for attempt in {1..12}; do
      grep -Eq 'Created by OneTHU Founder|搜索或描述你的需求|Search or describe|学号|Student ID' "$output/window.xml"; then
     echo 'PilotTHU rendered its first screen'
     if [ "${PILOT_CHECK_SHARED_BACKEND:-0}" = 1 ]; then
-      adb shell ps -A -o ARGS > "$output/processes.txt"
-      grep -E 'libpilot_node\.so.*server/index\.mjs' "$output/processes.txt"
+      adb shell ps -A -o ARGS | grep -E 'libpilot_node\.so.*server/index\.mjs' | tee "$output/backend-process.txt"
+      forwarded_port=$(adb forward tcp:0 tcp:17421)
+      if ! curl --fail --silent --show-error --max-time 8 -H 'Host: 127.0.0.1:17421' \
+          "http://127.0.0.1:$forwarded_port/health" > "$output/backend-health.txt"; then
+        adb forward --remove "tcp:$forwarded_port"
+        exit 1
+      fi
+      adb forward --remove "tcp:$forwarded_port"
+      grep -q '"standalone":true' "$output/backend-health.txt"
       echo 'Android is running the shared campus backend'
     fi
     if [ "${PILOT_CHECK_LOGIN:-0}" = 1 ]; then check_login; fi

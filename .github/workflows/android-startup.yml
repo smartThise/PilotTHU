@@ -106,8 +106,8 @@ jobs:
       - name: Download ARM64 APKs
         run: |
           release=https://github.com/smartThise/PilotTHU/releases/download/v0.0.1
-          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-original.apk" "$release/PilotTHU_0.0.1_android_arm64-r3.apk"
-          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-update.apk" "$release/PilotTHU_0.0.1_android_arm64-r4.apk"
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-original.apk" "$release/PilotTHU_0.0.1_android_arm64-r4.apk"
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-update.apk" "$release/PilotTHU_0.0.1_android_arm64-r5.apk"
           sha256sum "$RUNNER_TEMP/pilot-original.apk" "$RUNNER_TEMP/pilot-update.apk"
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
@@ -120,9 +120,9 @@ jobs:
           disable-animations: true
           script: |
             adb shell getprop ro.product.cpu.abilist
-            PILOT_CHECK_LOGIN=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
+            PILOT_CHECK_LOGIN=1 PILOT_CHECK_SHARED_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
             adb shell dumpsys package app.pilotthu.client > "$RUNNER_TEMP/pilot-startup/package.txt"
-            grep 'versionCode=4 ' "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep 'versionCode=5 ' "$RUNNER_TEMP/pilot-startup/package.txt"
             grep 'primaryCpuAbi=arm64-v8a' "$RUNNER_TEMP/pilot-startup/package.txt"
       - name: Save ARM64 startup diagnostics
         if: always()
