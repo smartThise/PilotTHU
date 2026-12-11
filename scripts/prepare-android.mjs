@@ -54,12 +54,18 @@ await writeFile(new URL("pilot_network_security.xml", xml), `<?xml version="1.0"
 `);
 
 const gradleFile = new URL("app/build.gradle.kts", project);
-const gradle = await readFile(gradleFile, "utf8");
+const initialGradle = await readFile(gradleFile, "utf8");
+let gradle = initialGradle;
 if (!gradle.includes("jniLibs.useLegacyPackaging")) {
   const configured = gradle.replace(/^android \{/m, "android {\n    packaging.jniLibs.useLegacyPackaging = true");
   if (configured === gradle) throw new Error("Android Gradle template has changed");
-  await writeFile(gradleFile, configured);
+  gradle = configured;
 }
+// JavaMail and its activation library ship identical license resources.
+if (!gradle.includes('"META-INF/NOTICE.md"')) {
+  gradle = gradle.replace(/^android \{/m, 'android {\n    packaging.resources.pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")');
+}
+if (gradle !== initialGradle) await writeFile(gradleFile, gradle);
 
 // Tauri's Android PluginManager creates a Jackson ObjectMapper during Activity
 // startup. Android's Class.getEnumConstants reflects on these enum methods.
@@ -78,7 +84,20 @@ if (!/^android\.useAndroidX=true$/m.test(properties)) {
 
 // Remove generated r5 inputs when reusing an existing Android checkout.
 await rm(new URL("app/src/main/assets/pilot_runtime/", project), { recursive: true, force: true });
-await rm(new URL("app/src/main/assets/pilot_notices/", project), { recursive: true, force: true });
+const notices = new URL("app/src/main/assets/pilot_notices/", project);
+await rm(notices, { recursive: true, force: true });
+await mkdir(notices, { recursive: true });
+for (const [name, source] of Object.entries({
+  "PilotTHU.md": "NOTICE.md",
+  "OneTHU.txt": "LICENSES/OneTHU-Noncommercial.txt",
+  "THU-Info.txt": "LICENSES/THU-Info.txt",
+  "Campus-SDK.txt": "server/sdk/THIRD_PARTY_NOTICES.txt",
+  "buffer.txt": "node_modules/buffer/LICENSE",
+  "path-browserify.txt": "node_modules/path-browserify/LICENSE",
+  "noble-hashes.txt": "node_modules/@noble/hashes/LICENSE",
+})) {
+  await copyFile(new URL("../" + source, import.meta.url), new URL(name, notices));
+}
 for (const abi of ["arm64-v8a", "x86_64"]) {
   for (const file of ["libnode.so", "libpilot_node.so", "libc++_shared.so"]) {
     await rm(new URL(`app/src/main/jniLibs/${abi}/${file}`, project), { force: true });
