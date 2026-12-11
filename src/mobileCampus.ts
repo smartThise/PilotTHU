@@ -4,7 +4,7 @@ import {
   type CampusRow, type TwoFactorMethod,
 } from "../packages/pilot-sdk/mobile.mjs";
 import {
-  androidCampusCredentials, clearNativeCampusSession, pilotNativeFetch, seedNativeInfoCookie,
+  androidCampusCredentials, clearNativeCampusSession, pilotNativeFetch, seedNativeCampusCookie,
   type NativeFetchRequest, type NativeFetchResponse,
 } from "./runtimeBridge.ts";
 
@@ -17,13 +17,13 @@ interface SavedAccount {
 interface MobileCampusPort {
   fetch(request: NativeFetchRequest): Promise<NativeFetchResponse>;
   clear(): Promise<void>;
-  seed(url: string, pair: string, path: string): Promise<void>;
+  seed(url: string, pair: string, path: string, generation?: number): Promise<void>;
   vault(action: "read" | "write" | "clear", value?: string): Promise<string | null>;
 }
 
 const nativePort: MobileCampusPort = {
   fetch: pilotNativeFetch, clear: clearNativeCampusSession,
-  seed: seedNativeInfoCookie, vault: androidCampusCredentials,
+  seed: seedNativeCampusCookie, vault: androidCampusCredentials,
 };
 const LEARN_ROAM_ID = "bb5df85216504820be7bba2b0ae1535b/0";
 const error = (code: string) => Object.assign(new Error(code), { code });
@@ -58,6 +58,9 @@ function failureCode(reason: unknown, fallback = "CAMPUS_REQUEST_FAILED"): strin
   if (reason instanceof Error && /密码.*错误|用户名.*错误|账号.*错误|invalid (?:password|credentials)/i.test(reason.message)) {
     return "AUTH_INVALID_CREDENTIALS";
   }
+  if (reason instanceof Error && /验证码.*(?:错误|无效|过期)|invalid.*code/i.test(reason.message)) {
+    return "AUTH_INVALID_CODE";
+  }
   return fallback;
 }
 
@@ -69,34 +72,42 @@ function dateOffset(days: number): string {
 
 export function createMobileCampus(port: MobileCampusPort = nativePort) {
   const fetchCampus = async (url: string, init?: RequestInit) => {
+    const revision = epoch;
     init?.signal?.throwIfAborted();
     // The SDK serializes campus forms before sending them through this adapter.
     if (init?.body != null && typeof init.body !== "string" && !(init.body instanceof URLSearchParams)) {
       throw error("MOBILE_REQUEST_BODY_UNSUPPORTED");
     }
+    const requestHeaders = new Headers(init?.headers);
+    if (init?.body instanceof URLSearchParams && !requestHeaders.has("content-type")) {
+      requestHeaders.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
+    }
     const reply = await port.fetch({
       url: requestUrl(url), method: init?.method,
-      headers: Object.fromEntries(new Headers(init?.headers)),
+      headers: Object.fromEntries(requestHeaders),
       ...(init?.body != null ? { body: String(init.body) } : {}),
       followRedirects: init?.redirect !== "manual", timeoutMs: 9000,
     });
     init?.signal?.throwIfAborted();
+    check(revision);
     const headers = new Headers(reply.headers);
     headers.set("x-onethu-final-url", reply.url);
+    if (reply.sessionGeneration !== undefined) headers.set("x-onethu-cookie-epoch", String(reply.sessionGeneration));
     const body = [204, 205, 304].includes(reply.status) ? null : decodeResponse(reply);
-    return new Response(body, { status: reply.status, headers });
+    const response = new Response(body, { status: reply.status, headers });
+    return Object.assign(response, { assertNativeSession: async () => check(revision) });
   };
 
   const http = new HttpClient({ fetch: fetchCampus, webVPN: true });
   http.webVPNEncoder = webvpnWrap;
-  http.nativeSeedHook = (url, pair, path) => port.seed(url, pair, path);
+  http.nativeSeedHook = (url, pair, path, generation) => port.seed(url, pair, path, generation);
   const info = new InfoClient(http);
   const learn = new LearnClient(http);
   const helper = new InfoHelper();
   helper.MOCK = "__PILOT_NO_MOCK__";
   helper.clearCookieHandler = async () => undefined;
   setPlatformFetch(async (url, request) => {
-    const reply = await port.fetch({ ...request, url: requestUrl(url) });
+    const reply = await port.fetch({ ...request, url: requestUrl(http.resolveUrl(url)) });
     const body = decodeResponse(reply);
     return {
       status: reply.status, headers: Object.entries(reply.headers), finalUrl: reply.url,
@@ -195,7 +206,9 @@ export function createMobileCampus(port: MobileCampusPort = nativePort) {
     return {
       authenticated, epoch, account: account ? `***${account.slice(-4)}` : null,
       state: authenticated ? "ready" : twoFactor.pending && twoFactor.methods.length ? "2fa" : "idle",
-      twoFactor: { ...twoFactor, methods: twoFactor.methods.map(method => ({ ...method, name: methodNames[method.type] })) },
+      twoFactor: twoFactor.pending
+        ? { ...twoFactor, methods: twoFactor.methods.map(method => ({ ...method, name: methodNames[method.type] })) }
+        : null,
     };
   };
   const status = () => ({ session: session(), hasCredentials: Boolean(password || saved?.password) });

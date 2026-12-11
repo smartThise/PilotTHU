@@ -20,6 +20,7 @@ export interface NativeFetchResponse {
   headers: Record<string, string>;
   body: string;
   bodyBase64?: string;
+  sessionGeneration?: number;
 }
 
 export function isTauriRuntime(): boolean {
@@ -78,8 +79,8 @@ export function clearNativeCampusSession(): Promise<void> {
   return tauriInvoke("pilot_native_clear_session");
 }
 
-export function seedNativeInfoCookie(url: string, pair: string, path: string): Promise<void> {
-  return tauriInvoke("pilot_native_seed_info", { url, pair, path });
+export function seedNativeCampusCookie(url: string, pair: string, path: string, generation?: number): Promise<void> {
+  return tauriInvoke("pilot_native_seed_campus_cookie", { url, pair, path, generation });
 }
 
 export function androidCampusCredentials(action: "read" | "write" | "clear", value?: string): Promise<string | null> {

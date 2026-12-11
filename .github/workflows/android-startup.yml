@@ -54,6 +54,7 @@ jobs:
           echo "NDK_HOME=$sdk/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
+      - run: node --experimental-strip-types --test src/mobileCampus.test.mjs
       - run: pnpm build:web
       - run: pnpm tauri:android:init --ci
       - run: pnpm tauri:android:build --apk --target "$NATIVE_TARGET" --ci

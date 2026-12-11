@@ -6,7 +6,7 @@ commands.allow = [
     "pilot_service_web",
     "pilot_native_fetch",
     "pilot_native_clear_session",
-    "pilot_native_seed_info",
+    "pilot_native_seed_campus_cookie",
     "pilot_speech_supported",
     "pilot_speech_authorize",
     "pilot_speech_start",

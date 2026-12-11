@@ -5,7 +5,8 @@ export class HttpClient {
   constructor(options: { fetch: CampusFetch; webVPN?: boolean });
   jar: CampusJar;
   webVPNEncoder: ((url: string) => string) | null;
-  nativeSeedHook?: (url: string, pair: string, path: string) => Promise<void>;
+  nativeSeedHook?: (url: string, pair: string, path: string, generation?: number) => Promise<void>;
+  resolveUrl(url: string): string;
 }
 export class InfoHelper {
   MOCK: string;

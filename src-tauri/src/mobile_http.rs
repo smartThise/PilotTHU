@@ -39,6 +39,7 @@ pub struct NativeFetchResponse {
     pub headers: HashMap<String, String>,
     pub body: String,
     pub body_base64: Option<String>,
+    pub session_generation: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -211,6 +212,7 @@ impl MobileHttpBridge {
                 headers: out_headers,
                 body,
                 body_base64,
+                session_generation: generation,
             });
         }
     }
@@ -254,21 +256,40 @@ impl MobileHttpBridge {
         save_jar(&self.jar_path, &guard.jar).map_err(|_| "SESSION_STORAGE_FAILED".into())
     }
 
-    fn seed_info(&self, url: &str, path: &str, pair: &str) -> Result<(), String> {
-        const INFO_PROXY_PATH: &str = "/https/77726476706e69737468656265737421f9f9479369247b59700f81b9991b2631506205de/";
-        let url = Url::parse(url).map_err(|_| "INVALID_URL")?;
+    fn seed_campus_cookie(&self, url: &str, path: &str, pair: &str, generation: u64) -> Result<(), String> {
+        let mut url = Url::parse(url).map_err(|_| "INVALID_URL")?;
+        // A logical HTTP campus origin is accessed only through its scoped
+        // HTTPS WebVPN path. Keep this mirror Secure as well.
+        if url.scheme() == "http" {
+            url.set_scheme("https").map_err(|_| "INVALID_URL")?;
+        }
         validate_url(&url)?;
-        let permitted = matches!((url.host_str(), path),
-            (Some("info.tsinghua.edu.cn"), "/") | (Some("webvpn.tsinghua.edu.cn"), INFO_PROXY_PATH));
+        let permitted = match url.host_str() {
+            Some("webvpn.tsinghua.edu.cn") => {
+                let mut parts = path.split('/');
+                parts.next() == Some("")
+                    && matches!(parts.next(), Some("http" | "https"))
+                    && parts.next().is_some_and(|hex| hex.len() >= 32 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+                    && parts.next() == Some("")
+                    && parts.next().is_none()
+            }
+            Some("id.tsinghua.edu.cn" | "oauth.tsinghua.edu.cn") => false,
+            Some(host) => host.ends_with(".tsinghua.edu.cn") && path == "/",
+            None => false,
+        };
         let name = pair.split_once('=').map(|(name, _)| name).unwrap_or("");
-        if !permitted || url.path() != path || pair.len() > 8192
-            || !pair.bytes().all(|c| c.is_ascii_graphic() && c != b';')
-            || name.is_empty() || name == "wengine_vpn_ticket" || name.starts_with("show_")
+        if !permitted || url.path() != path || url.port().is_some() || url.query().is_some()
+            || pair.len() > 8192 || !pair.bytes().all(|c| c.is_ascii_graphic() && c != b';')
+            || name.is_empty() || matches!(name, "wengine_vpn_ticket" | "heartbeat" | "refresh") || name.starts_with("show_")
         {
-            return Err("INFO_COOKIE_REJECTED".into());
+            return Err("CAMPUS_COOKIE_REJECTED".into());
         }
         let mut guard = self.session.lock().map_err(|_| "SESSION_UNAVAILABLE")?;
-        guard.jar.parse(&format!("{pair}; Path={path}; Secure"), &url).map_err(|_| "INFO_COOKIE_REJECTED")?;
+        if guard.generation != generation {
+            return Err("AUTH_SESSION_CHANGED".into());
+        }
+        guard.jar.parse(&format!("{pair}; Path={path}; Secure"), &url)
+            .map_err(|_| "CAMPUS_COOKIE_REJECTED")?;
         save_jar(&self.jar_path, &guard.jar).map_err(|_| "SESSION_STORAGE_FAILED".into())
     }
 }
@@ -368,10 +389,14 @@ pub fn pilot_native_clear_session(bridge: tauri::State<'_, MobileHttpBridge>) ->
 }
 
 #[tauri::command]
-pub fn pilot_native_seed_info(
-    bridge: tauri::State<'_, MobileHttpBridge>, url: String, path: String, pair: String,
+pub fn pilot_native_seed_campus_cookie(
+    bridge: tauri::State<'_, MobileHttpBridge>,
+    url: String,
+    path: String,
+    pair: String,
+    generation: u64,
 ) -> Result<(), String> {
-    bridge.seed_info(&url, &path, &pair)
+    bridge.seed_campus_cookie(&url, &path, &pair, generation)
 }
 
 #[cfg(test)]

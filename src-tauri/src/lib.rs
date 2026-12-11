@@ -441,7 +441,7 @@ pub fn run() {
             pilot_service_web,
             mobile_http::pilot_native_fetch,
             mobile_http::pilot_native_clear_session,
-            mobile_http::pilot_native_seed_info,
+            mobile_http::pilot_native_seed_campus_cookie,
             speech::pilot_speech_supported,
             speech::pilot_speech_authorize,
             speech::pilot_speech_start,
