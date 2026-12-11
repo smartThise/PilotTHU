@@ -11,7 +11,7 @@ save_diagnostics() {
   adb exec-out screencap -p > "$output/screen.png" || true
 }
 trap save_diagnostics EXIT
-adb install "$apk"
+adb install -r "$apk"
 adb logcat -c
 adb shell am start -W -n "$package/.MainActivity"
 

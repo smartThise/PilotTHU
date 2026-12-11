@@ -2,6 +2,11 @@ name: Android Startup
 
 on:
   workflow_dispatch:
+    inputs:
+      release_apk:
+        description: Test the published ARM64 APK
+        type: boolean
+        default: false
   push:
     branches:
       - codex/pilot-android-startup
@@ -11,6 +16,7 @@ permissions:
 
 jobs:
   startup:
+    if: ${{ !inputs.release_apk }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -66,4 +72,40 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pilot-android-startup
+          path: ${{ runner.temp }}/pilot-startup
+
+  release:
+    if: ${{ inputs.release_apk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download ARM64 APKs
+        run: |
+          release=https://github.com/smartThise/PilotTHU/releases/download/v0.0.1
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-original.apk" "$release/PilotTHU_0.0.1_android_arm64.apk"
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-update.apk" "$release/PilotTHU_0.0.1_android_arm64-r2.apk"
+          sha256sum "$RUNNER_TEMP/pilot-original.apk" "$RUNNER_TEMP/pilot-update.apk"
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Check the original APK and its update
+        uses: ReactiveCircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb shell getprop ro.product.cpu.abilist
+            if bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-original.apk" "$RUNNER_TEMP/pilot-startup/original"; then
+              echo 'The original APK opened in this emulator'
+            fi
+            adb shell am force-stop app.pilotthu.client
+            bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup/updated"
+            adb shell dumpsys package app.pilotthu.client | grep -E 'versionCode=2 |primaryCpuAbi=arm64-v8a'
+      - name: Save ARM64 startup diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-android-release-startup
           path: ${{ runner.temp }}/pilot-startup
