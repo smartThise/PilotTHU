@@ -117,13 +117,16 @@ export function CampusCalendar({ data, sources, loading, date, onNavigate, onRef
         {forDay.map(event => {
           const link = event.kind === "course" || event.kind === "exam" ? scheduleEventRef(event) : undefined;
           const detail = link ?? event.ref;
+          const courseName = event.homeworkCourse && (locale === "en-US"
+            ? data.courses.find(course => course.ref.id === event.homeworkCourse?.id)?.englishName || event.homeworkCourse.label
+            : event.homeworkCourse.label);
           const title = (locale === "en-US" && link && event.ref?.kind === "course"
             ? data.courses.find(course => course.ref.id === event.ref?.id)?.englishName : undefined) ?? event.title;
           return <article key={event.id} className="pv-item pv-item--row">
             <div className="pv-item-main">
-              {link ? <button className="pv-item-title pilot-calendar-course" type="button" onClick={() => onNavigate(link)}>{title}</button> :
+              {detail ? <button className="pv-item-title pilot-calendar-course" type="button" onClick={() => onNavigate(detail)}>{title}</button> :
                 <div className="pv-item-title">{title}</div>}
-              <div className="pv-item-sub">{[ui(labels[event.kind]), ui(event.time), formatCampusLocation(event.location), event.personal?.source === "cloud" && ui("清华日历")].filter(Boolean).join(" / ")}</div>
+              <div className="pv-item-sub">{[ui(labels[event.kind]), ui(event.time), courseName, formatCampusLocation(event.location), event.personal?.source === "cloud" && ui("清华日历")].filter(Boolean).join(" / ")}</div>
             </div>
             <div className="pv-item-ops">
               {detail && <button type="button" className="pilot-tool" onClick={() => onNavigate(detail)}>{ui("详情")}</button>}

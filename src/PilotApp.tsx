@@ -1996,6 +1996,7 @@ export function PilotApp() {
                   onRefresh={() => {
                     domainGeneration.current++;
                     setDomainStore((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith("hub:agenda:"))));
+                    void reload();
                   }}
                 />
               ) : entity?.kind === "hub" && entity.id === "washer" && mode === "real" ? (

@@ -8,6 +8,11 @@ export const CAMPUS_PERIODS = [
   { index: 6, time: "19:20", end: "21:45" },
 ] as const;
 
+export const CAMPUS_DEADLINE_FORMAT = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
 export function clockMinutes(time: string | undefined): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(time?.trim() ?? "");
   if (!match) return null;

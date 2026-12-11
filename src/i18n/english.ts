@@ -1114,6 +1114,7 @@ export const UI_ENGLISH: Readonly<Record<string, string>> = {
   "校历事项": "Academic calendar event",
   "上课": "Class",
   "作业截止": "Assignment due",
+  "{count} 个作业截止": "Assignments due: {count}",
   "校历": "Academic calendar",
   "清华日历": "Tsinghua Calendar",
   "考试日程": "Exam schedule",

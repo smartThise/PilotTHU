@@ -1,6 +1,7 @@
 import type { EntityRef } from "@pilotthu/brain";
 import type { MockScheduleSlot } from "./mockData.ts";
 import type { PilotData } from "./pilotData.ts";
+import { CAMPUS_DEADLINE_FORMAT, campusDeadlineTimestamp } from "./scheduleTime.ts";
 
 export interface PersonalEvent {
   uid: string;
@@ -40,6 +41,7 @@ export interface CampusEvent {
   location: string;
   kind: "course" | "exam" | "agenda" | "homework" | "deadline";
   courseNumber?: string;
+  homeworkCourse?: EntityRef;
   periods?: { start: number; span: number };
   ref?: EntityRef;
   personal?: PersonalEvent;
@@ -183,9 +185,11 @@ export function buildCampusAgenda(data: PilotData, sources: CampusAgendaData, to
   }
   for (const homework of data.homeworks) {
     if (homework.submitted) continue;
-    const date = datePart(homework.deadline);
-    const time = homework.deadline.match(/\d{2}:\d{2}/)?.[0] ?? "";
-    add({ id: `homework:${homework.ref.id}`, title: homework.ref.label, date, time, location: "", kind: "homework", ref: homework.ref });
+    const due = homework.deadlineAt ?? campusDeadlineTimestamp(homework.deadline);
+    if (due === null || !Number.isFinite(due)) continue;
+    const [date = "", time = ""] = CAMPUS_DEADLINE_FORMAT.format(due).split(/\s+/);
+    add({ id: `homework:${homework.ref.id}`, title: homework.ref.label, date, time, location: "",
+      kind: "homework", ref: homework.ref, homeworkCourse: homework.course });
   }
   for (const item of sources.deadlines ?? []) {
     const date = datePart(item.end || item.begin);

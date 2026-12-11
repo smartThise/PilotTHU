@@ -2,14 +2,10 @@ import { computeDeadlineUrgency, type EntityRef } from "@pilotthu/brain";
 import type { DeadlineLabel } from "@pilotthu/gui";
 import type { PilotData } from "./pilotData.ts";
 import type { MockHomework } from "./mockData.ts";
-import { campusDeadlineTimestamp } from "./scheduleTime.ts";
+import { CAMPUS_DEADLINE_FORMAT, campusDeadlineTimestamp } from "./scheduleTime.ts";
 
 const URGENT_HOURS = 72;
 const HOUR_MS = 3_600_000;
-const deadlineFormat = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
 
 function remainingHours(item: MockHomework, now: number): number {
   const deadline = item.deadlineAt ?? campusDeadlineTimestamp(item.deadline);
@@ -23,7 +19,7 @@ export function ifgoDeadlineLabel(item: MockHomework, now = Date.now()): Deadlin
   const overdue = hours < 0;
   return {
     dateTime: new Date(deadline).toISOString(),
-    text: deadlineFormat.format(deadline),
+    text: CAMPUS_DEADLINE_FORMAT.format(deadline),
     tone: overdue || hours > 168 ? "gray" : hours <= 48 ? "red" : "yellow",
     overdue,
   };

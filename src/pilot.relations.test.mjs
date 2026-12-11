@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cardManifest, cloudManifest, cloudNodeView, courseManifest, encodeCloudDirId, findManifest, homeworkManifest, ifgoOptions } from "./manifests.ts";
+import { cardManifest, cloudManifest, cloudNodeView, courseManifest, encodeCloudDirId, findManifest, homeworkManifest, ifgoOptions, scheduleManifest } from "./manifests.ts";
 import { cleanCopy, computeWeightedGpa, DOMAIN_KINDS, domainManifest, HUB_CATALOG } from "./domains.ts";
 import { optionPath, pointerCatalog, resolveCourseId, scheduleNextLabel } from "./pilotData.ts";
 import { UI_ENGLISH } from "./i18n/english.ts";
@@ -356,6 +356,26 @@ test("calendar and Trace share course identity, date and place", () => {
   assert.deepEqual(traceRef(courses[0]).meta, { date, stopId: courses[0].id });
   assert.equal(calendarRef(date).meta.date, date);
   assert.equal(rows.some(item => item.kind === "homework" && item.date === date), true);
+});
+
+test("week and day calendars include late deadlines at the campus-local time and link to the homework", () => {
+  const data = mapSnapshot({ ok: true, courses: [{ id: "c01", name: "数据结构" }], homework: { c01: [
+    { id: "late", title: "PA3", deadline: "2026-12-12T15:59:00Z" },
+    { id: "next", title: "PA4", deadline: "2026-12-12T16:30:00Z" },
+    { id: "done", title: "PA2", deadline: "2026-12-12 23:59", submitted: true },
+  ] } });
+  const due = buildCampusAgenda(data, {}, "2026-12-12").filter(event => event.kind === "homework");
+  assert.deepEqual(due.map(event => [event.date, event.time, event.ref.id, event.homeworkCourse.label]), [
+    ["2026-12-12", "23:59", "c01__late", "数据结构"],
+    ["2026-12-13", "00:30", "c01__next", "数据结构"],
+  ]);
+  const { props } = scheduleManifest(data, "2026-12-07").atoms[0];
+  assert.deepEqual(props.slots.filter(slot => slot.deadline).map(slot => [slot.day, slot.time, slot.ref.kind]), [
+    [5, "23:59", "homework"], [6, "00:30", "homework"],
+  ]);
+  assert.equal(props.dayCalendars[5].meta.date, "2026-12-12");
+  const axis = automaticTimeWindow(props.slots.filter(slot => slot.deadline).flatMap(slot => timedSlots(slot.day, slot.time, slot)));
+  assert.deepEqual(axis, { from: 0, to: 1440 });
 });
 
 test("selection combinations keep one section per course and respect occupied periods", () => {

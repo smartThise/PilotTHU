@@ -25,6 +25,8 @@ interface WeekSlot {
   alertCount?: unknown;
   alertLabel?: unknown;
   allDay?: unknown;
+  deadline?: unknown;
+  deadlineTone?: unknown;
   color?: unknown;
   ref?: unknown;
 }
@@ -74,12 +76,15 @@ function WeekEntry({ slot, host, style, compact = false, overlap = false, instan
   const title = (locale === "en-US" ? str(slot.englishTitle) : "") || str(slot.title) || ui("未命名日程");
   const place = formatCampusLocation(str(slot.location));
   const time = allDay ? ui(str(slot.time)) : str(slot.time);
+  const deadline = bool(slot.deadline);
+  const tone = str(slot.deadlineTone);
+  const deadlineColor = tone === "red" ? "#ac293b" : tone === "yellow" ? "#91601d" : "#606976";
   const count = num(slot.alertCount);
-  const label = [title, time, place, str(slot.alertLabel)].filter(Boolean).join(locale === "en-US" ? ", " : "，");
+  const label = [deadline && ui("作业截止"), title, time, place, str(slot.alertLabel)].filter(Boolean).join(locale === "en-US" ? ", " : "，");
   const [starts, ends] = time.split(/\s*[-–—]\s*/, 2);
   const className = cx("pt-week-slot", ref && "pt-week-slot--link", compact && "pt-week-slot--compact",
-    overlap && "pt-week-slot--overlap", instant && "pt-week-slot--instant");
-  const colors = { ...style, "--pt-course-color": str(slot.color) || courseColor(title) } as CSSProperties;
+    overlap && "pt-week-slot--overlap", instant && "pt-week-slot--instant", deadline && "pt-week-slot--deadline");
+  const colors = { ...style, "--pt-course-color": deadline ? deadlineColor : str(slot.color) || courseColor(title) } as CSSProperties;
   const content = (
     <>
       <span className="pt-week-slot-content">
@@ -163,6 +168,7 @@ export function WeekGrid({ spec, host }: AtomProps) {
   const days = strList(spec.props.days);
   const dates = strList(spec.props.dates);
   const slots = list<WeekSlot>(spec.props.slots);
+  const dayCalendars = list<unknown>(spec.props.dayCalendars);
   const entries = slots.map(slot => {
     const day = num(slot.day, -1);
     return { slot, day, times: bool(slot.allDay) ? [] : timedSlots(day, str(slot.time), slot) };
@@ -275,11 +281,18 @@ export function WeekGrid({ spec, host }: AtomProps) {
             gridTemplateColumns: `var(--pt-week-axis-width) repeat(${Math.max(1, days.length)}, minmax(0, 1fr))`,
             gridTemplateRows: `${unscheduled.length ? "auto auto" : "auto"} minmax(calc(var(--pt-axis-hours) * var(--pt-axis-hour-size)), 1fr)`,
           } as CSSProperties}>
-          {days.map((day, index) => (
-            <div key={day} className={cx("pt-week-head", index === todayIndex && "pt-week-head--today")} style={{gridColumn: index + 2, gridRow: 1}}>
+          {days.map((day, index) => {
+            const deadlines = entries.filter(entry => entry.day === index && bool(entry.slot.deadline));
+            const dayCalendar = asRef(dayCalendars[index]);
+            const label = ui("{count} 个作业截止", { count: deadlines.length });
+            return <div key={day} className={cx("pt-week-head", index === todayIndex && "pt-week-head--today")} style={{gridColumn: index + 2, gridRow: 1}}>
               <span>{locale === "en-US" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index] ?? day : day}</span><span className="pt-week-date">{dates[index]}</span>
-            </div>
-          ))}
+              {dayCalendar && deadlines.length > 0 && <button type="button" className="pt-week-deadline-count"
+                data-urgent={deadlines.some(({ slot }) => str(slot.deadlineTone) === "red")}
+                aria-label={label} title={`${label}\n${deadlines.map(({ slot }) => `${str(slot.time)} ${str(slot.title)}`).join("\n")}`}
+                onClick={() => host.onEntityRef(dayCalendar)}>{deadlines.length}</button>}
+            </div>;
+          })}
           {unscheduled.length > 0 && (
             <>
               <div className="pt-week-all-day-label" style={{gridColumn: 1, gridRow: 2}}>{ui("全天")}</div>
@@ -304,6 +317,7 @@ export function WeekGrid({ spec, host }: AtomProps) {
                 <WeekEntry key={`${asRef(value.ref)?.id ?? i}:${start}`} slot={value} host={host} compact={end - start < 60} overlap={lanes > 1}
                   instant={instant} style={{
                     position: "absolute", top: position(start),
+                    ...(bool(value.deadline) && instant && timeWindow.to - start < 20 && { transform: "translateY(-100%)" }),
                     height: instant ? undefined : `${(end - start) / duration * 100}%`,
                     left: `calc(${lane / lanes * 100}% + var(--pt-week-slot-inset, 2px))`,
                     width: `calc(${100 / lanes}% - 2 * var(--pt-week-slot-inset, 2px))`,

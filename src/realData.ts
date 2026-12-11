@@ -16,7 +16,7 @@ import type {
   ScheduleWeekView,
 } from "./mockData.ts";
 import { MOCK_DATA, sortHomeworks, type PilotData } from "./pilotData.ts";
-import { campusDeadlineTimestamp, CAMPUS_PERIODS, clockMinutes as minutesOf, timetablePeriods } from "./scheduleTime.ts";
+import { campusDeadlineTimestamp, CAMPUS_DEADLINE_FORMAT, CAMPUS_PERIODS, clockMinutes as minutesOf, timetablePeriods } from "./scheduleTime.ts";
 import { campusDate, campusWeek, registrarCourseNumber, shiftCampusDate } from "./campusAgenda.ts";
 
 /**
@@ -340,10 +340,6 @@ export function parseTime(v: unknown): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-const CAMPUS_DEADLINE_FORMAT = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
 
 export function fmtSize(bytes: number | undefined): string {
   if (!bytes || bytes <= 0) return "";

@@ -583,6 +583,7 @@ body {
     flex-direction: column;
     gap: 0;
   }
+  .pilot-timetable .pt-week-deadline-count { position: absolute; inset: 1px 1px auto auto; }
   .pilot-timetable .pt-week-slot {
     padding: 3px 2px 3px 3px;
     gap: 1px;

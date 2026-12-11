@@ -5,6 +5,7 @@ import type { MockCard, MockCloudChild, MockCloudNode, MockCourse, MockHomework 
 import { dayLabel, formatGradeText, gradeUnit, homeworkHint, pointerCatalog, resolveCourseId, sortHomeworks, type PilotData } from "./pilotData.ts";
 import { buildCampusAgenda, calendarRef, campusDate, linkScheduleCourse, scheduledSlotEvent, scheduleEventRef, scheduleWeekStart, shiftCampusDate, traceRef, teachingSemesters, type CampusAgendaData, type TeachingSemester } from "./campusAgenda.ts";
 import { campusDeadlineTimestamp, clockMinutes } from "./scheduleTime.ts";
+import { ifgoDeadlineLabel } from "./ifgoDeadline.ts";
 import { courseLearnSummary, homeworkStatus } from "./learnSummary.ts";
 
 export type CloudDirCache = Record<string, { loaded: boolean; entries: MockCloudChild[] }>;
@@ -741,6 +742,7 @@ export function scheduleManifest(
     ? agenda.schedule!.slots.filter(slot => slot.date && slot.date >= weekStart && slot.date <= lastDay)
     : seeded?.slots ?? (isCurrent ? s.slots : []);
   const byId = new Map(data.courses.map(course => [course.ref.id, course]));
+  const homeworkById = new Map(data.homeworks.map(homework => [homework.ref.id, homework]));
   const classSlots = weekSlots.filter(slot => !slot.kind).map(raw => {
     const slot = linkScheduleCourse(raw, data);
     const event = scheduledSlotEvent(slot, shiftCampusDate(weekStart, slot.day));
@@ -758,9 +760,10 @@ export function scheduleManifest(
     return alertCount ? { ...display, alertCount, alertLabel } : display;
   });
   const extraSlots = buildCampusAgenda(data, agenda, today).flatMap(event => {
-    if (event.kind === "course" || event.kind === "homework") return [];
+    if (event.kind === "course") return [];
     const day = weekDays.indexOf(event.date);
     if (day < 0) return [];
+    const homework = event.kind === "homework" && event.ref ? homeworkById.get(event.ref.id) : undefined;
     const [startTime] = event.time.split(" - ");
     const course = event.ref?.kind === "course" ? byId.get(event.ref.id) : undefined;
     return [{
@@ -768,7 +771,8 @@ export function scheduleManifest(
       color: event.kind === "exam" ? "#b15c5b" : "#34826e",
       title: event.kind === "exam" ? ui("考试：{title}", { title: event.title }) : event.title,
       ...(event.kind === "exam" && course?.englishName ? { englishTitle: ui("考试：{title}", { title: course.englishName }) } : {}),
-      time: event.time, location: event.location, ref: scheduleEventRef(event),
+      time: event.time, location: event.location, ref: homework?.ref ?? scheduleEventRef(event),
+      ...(homework && { deadline: true, deadlineTone: ifgoDeadlineLabel(homework)?.tone }),
     }];
   });
   const slots = [...classSlots, ...extraSlots];
@@ -784,6 +788,7 @@ export function scheduleManifest(
         weekStart,
         currentWeek,
         dates: weekDays.map(date => String(Number(date.slice(-2)))),
+        dayCalendars: weekDays.map(calendarRef),
         slots,
         fullWidth: true,
         semesters,
