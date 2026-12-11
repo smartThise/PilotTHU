@@ -551,7 +551,12 @@ pub fn run() {
             app.manage(MobileHttpBridge::new(&data_dir));
 
             #[cfg(target_os = "android")]
-            app.manage(android_runtime::AndroidRuntime::new(data_dir.clone()));
+            let (initial_url, bound_port) = {
+                let runtime = android_runtime::AndroidRuntime::new(data_dir.clone());
+                let (port, url) = runtime.start(app.handle().clone()).map_err(std::io::Error::other)?;
+                app.manage(runtime);
+                (WebviewUrl::External(url), Some(port))
+            };
 
             #[cfg(desktop)]
             let (initial_url, bound_port) = match sidecar::spawn_backend(app, &data_dir) {
@@ -569,7 +574,7 @@ pub fn run() {
                 }
             };
 
-            #[cfg(mobile)]
+            #[cfg(all(mobile, not(target_os = "android")))]
             let (initial_url, bound_port): (WebviewUrl, Option<u16>) =
                 (WebviewUrl::App("index.html".into()), None);
 

@@ -45,7 +45,7 @@ pnpm tauri:build:macos
 
 Windows 和 Linux 对应 `pnpm tauri:build:windows`、`pnpm tauri:build:linux`。
 
-Android ARM64 在手机上运行与桌面共用的校园服务后端。iOS 当前提供离线演示。[下载安装包](https://github.com/smartThise/PilotTHU/releases/tag/v0.0.1)
+Android ARM64 在系统 WebView 运行校园 SDK，通过原生网络层访问校园服务。在设置的「命令兼容」里开启终端与 Agent 访问后，可携带令牌调用应用显示的本机端口，写操作仍需确认。iOS 当前提供离线演示。[下载安装包](https://github.com/smartThise/PilotTHU/releases/tag/v0.0.1)
 
 ## 项目结构
 

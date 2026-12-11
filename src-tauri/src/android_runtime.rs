@@ -13,7 +13,7 @@ use std::{
     sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
     time::Duration,
 };
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 use url::Url;
 
@@ -47,8 +47,9 @@ pub struct AndroidRuntime {
 }
 
 pub(crate) fn require_app(window: &WebviewWindow) -> Result<(), String> {
-    let local = window.url().is_ok_and(|url| {
-        matches!(url.scheme(), "https" | "http") && url.host_str() == Some("tauri.localhost")
+    let port = window.state::<AndroidRuntime>().port.lock().ok().and_then(|port| *port);
+    let local = port.is_some() && window.url().is_ok_and(|url| {
+        url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == port
     });
     if window.label() == "main" && local { Ok(()) } else { Err("ANDROID_RUNTIME_ACCESS_DENIED".into()) }
 }
@@ -78,6 +79,95 @@ impl AndroidRuntime {
         if !target.is_file() { return Err("ANDROID_FILE_UNAVAILABLE".into()); }
         Ok(target)
     }
+
+    pub fn start(&self, app: AppHandle) -> Result<(u16, Url), String> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", PORT))
+            .or_else(|_| std::net::TcpListener::bind(("127.0.0.1", 0)))
+            .map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
+        listener.set_nonblocking(true).map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
+        let port = listener.local_addr().map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?.port();
+        let nonce = secret()?;
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/__pilot/boot?nonce={nonce}"))
+            .map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
+        let web = Arc::new(Frontend { app, nonce: Mutex::new(Some(nonce)), cookie: secret()? });
+        let queue = self.queue.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return; };
+            let connections = Arc::new(Semaphore::new(24));
+            while let Ok((stream, _)) = listener.accept().await {
+                let Ok(permit) = connections.clone().try_acquire_owned() else { continue; };
+                let queue = queue.clone();
+                let web = web.clone();
+                tauri::async_runtime::spawn(async move {
+                    let handler = service_fn(move |req| {
+                        let queue = queue.clone();
+                        let web = web.clone();
+                        async move { Ok::<_, std::convert::Infallible>(serve(queue, web, port, req).await) }
+                    });
+                    let _ = http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(5))
+                        .keep_alive(false).serve_connection(TokioIo::new(stream), handler).await;
+                    drop(permit);
+                });
+            }
+        });
+        *self.port.lock().map_err(|_| "ANDROID_RUNTIME_UNAVAILABLE")? = Some(port);
+        Ok((port, url))
+    }
+}
+
+struct Frontend {
+    app: AppHandle,
+    nonce: Mutex<Option<String>>,
+    cookie: String,
+}
+
+fn secret() -> Result<String, String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "ANDROID_RUNTIME_RANDOM_UNAVAILABLE")?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+impl Frontend {
+    fn bootstrap(&self, query: &str) -> Response<Full<Bytes>> {
+        let Some(value) = query.strip_prefix("nonce=") else {
+            return rejected(StatusCode::FORBIDDEN, "INVALID_BOOT_NONCE");
+        };
+        let valid = self.nonce.lock().is_ok_and(|mut nonce| {
+            if nonce.as_ref().is_some_and(|expected| same_token(expected, value)) {
+                nonce.take();
+                true
+            } else { false }
+        });
+        if !valid { return rejected(StatusCode::FORBIDDEN, "INVALID_BOOT_NONCE"); }
+        Response::builder().status(StatusCode::FOUND).header("location", "/")
+            .header("set-cookie", format!("pilot_sid={}; HttpOnly; SameSite=Strict; Path=/", self.cookie))
+            .header("cache-control", "no-store").header("referrer-policy", "no-referrer")
+            .body(Full::default()).expect("valid bootstrap response")
+    }
+
+    fn asset(&self, request: &Request<Incoming>) -> Response<Full<Bytes>> {
+        let allowed = request.headers().get("cookie").and_then(|value| value.to_str().ok())
+            .is_some_and(|cookies| cookies.split(';').any(|cookie| {
+                cookie.trim().strip_prefix("pilot_sid=").is_some_and(|value| same_token(&self.cookie, value))
+            }));
+        if !allowed { return rejected(StatusCode::UNAUTHORIZED, "UNAUTHORIZED"); }
+        let requested = request.uri().path();
+        let path = if requested == "/" { "/index.html" } else { requested };
+        if !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/_-.".contains(&byte)) ||
+            path.split('/').any(|part| part == ".." || part == ".") {
+            return rejected(StatusCode::BAD_REQUEST, "BAD_ASSET_PATH");
+        }
+        let Some(asset) = self.app.asset_resolver().get_for_scheme(path.into(), false) else {
+            return rejected(StatusCode::NOT_FOUND, "NOT_FOUND");
+        };
+        let mut response = Response::builder().header("content-type", asset.mime_type)
+            .header("content-length", asset.bytes.len()).header("cache-control", "no-store")
+            .header("x-frame-options", "DENY").header("x-content-type-options", "nosniff")
+            .header("referrer-policy", "no-referrer");
+        if let Some(csp) = asset.csp_header { response = response.header("content-security-policy", csp); }
+        let body = if request.method() == hyper::Method::HEAD { Bytes::new() } else { Bytes::from(asset.bytes) };
+        response.body(Full::new(body)).expect("valid embedded asset headers")
+    }
 }
 
 fn packet(status: StatusCode, data: Value) -> Response<Full<Bytes>> {
@@ -94,7 +184,7 @@ fn same_token(expected: &str, value: &str) -> bool {
     expected.len() == value.len() && expected.bytes().zip(value.bytes()).fold(0, |bits, (a, b)| bits | (a ^ b)) == 0
 }
 
-async fn serve(queue: Arc<CommandQueue>, port: u16, request: Request<Incoming>) -> Response<Full<Bytes>> {
+async fn serve(queue: Arc<CommandQueue>, web: Arc<Frontend>, port: u16, request: Request<Incoming>) -> Response<Full<Bytes>> {
     let headers = request.headers();
     let host = headers.get("host").and_then(|h| h.to_str().ok());
     if host != Some(format!("127.0.0.1:{port}").as_str()) && host != Some(format!("localhost:{port}").as_str()) {
@@ -102,6 +192,13 @@ async fn serve(queue: Arc<CommandQueue>, port: u16, request: Request<Incoming>) 
     }
     if request.method() == hyper::Method::GET && request.uri().path() == "/health" {
         return packet(StatusCode::OK, json!({"ok":true,"service":"pilotthu","standalone":true,"runtime":"android-native"}));
+    }
+    if request.method() == hyper::Method::GET && request.uri().path() == "/__pilot/boot" {
+        return web.bootstrap(request.uri().query().unwrap_or_default());
+    }
+    if matches!(*request.method(), hyper::Method::GET | hyper::Method::HEAD) &&
+        !request.uri().path().starts_with("/__pilot/") && request.uri().path() != "/cli/v1" {
+        return web.asset(&request);
     }
     if request.method() != hyper::Method::POST || request.uri().path_and_query().map(|p| p.as_str()) != Some("/cli/v1") {
         return rejected(StatusCode::NOT_FOUND, "NOT_FOUND");
@@ -152,36 +249,7 @@ pub struct RuntimeInfo {
 #[tauri::command]
 pub async fn pilot_android_runtime(window: WebviewWindow, state: State<'_, AndroidRuntime>) -> Result<RuntimeInfo, String> {
     require_app(&window)?;
-    let mut active = state.port.lock().map_err(|_| "ANDROID_RUNTIME_UNAVAILABLE")?;
-    let port = if let Some(port) = *active {
-        port
-    } else {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", PORT))
-            .or_else(|_| std::net::TcpListener::bind(("127.0.0.1", 0)))
-            .map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
-        listener.set_nonblocking(true).map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
-        let port = listener.local_addr().map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?.port();
-        let queue = state.queue.clone();
-        let listener = tokio::net::TcpListener::from_std(listener).map_err(|_| "ANDROID_COMMAND_BIND_FAILED")?;
-        tauri::async_runtime::spawn(async move {
-            let connections = Arc::new(Semaphore::new(24));
-            while let Ok((stream, _)) = listener.accept().await {
-                let Ok(permit) = connections.clone().try_acquire_owned() else { continue };
-                let queue = queue.clone();
-                tauri::async_runtime::spawn(async move {
-                    let handler = service_fn(move |req| {
-                        let queue = queue.clone();
-                        async move { Ok::<_, std::convert::Infallible>(serve(queue, port, req).await) }
-                    });
-                    let _ = http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(5))
-                        .keep_alive(false).serve_connection(TokioIo::new(stream), handler).await;
-                    drop(permit);
-                });
-            }
-        });
-        *active = Some(port);
-        port
-    };
+    let port = state.port.lock().map_err(|_| "ANDROID_RUNTIME_UNAVAILABLE")?.ok_or("ANDROID_RUNTIME_UNAVAILABLE")?;
     Ok(RuntimeInfo { port, data_dir: state.root.clone() })
 }
 

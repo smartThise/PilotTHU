@@ -146,7 +146,7 @@ export function CommandAccessPanel({ operations, openOperation, signedIn, refres
         {status.endpoint ? <div className="pilot-pref-row">
           <div><strong>{ui("本机请求地址")}</strong><small><code>{status.endpoint}</code></small></div>
           {status.token && <button type="button" className="pilot-tool" onClick={() => {
-            void navigator.clipboard.writeText("Authorization: Bearer " + status.token).catch(() => undefined);
+            void navigator.clipboard?.writeText("Authorization: Bearer " + status.token).catch(() => undefined);
           }}>{ui("复制访问令牌")}</button>}
         </div> : <div className="pilot-pref-row">
           <div><strong>{ui("安装终端入口")}</strong><small>{ui("安装 pilotthu，未检测到 OneTHU 时也安装 onethu。")}</small></div>

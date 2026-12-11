@@ -31,7 +31,7 @@ function render(container: HTMLElement) {
   }).render(<PilotApp />);
 }
 
-if (root && isAndroidRuntime() && location.hostname === "tauri.localhost") {
+if (root && isAndroidRuntime()) {
   const start = () => {
     root.textContent = ui("正在启动 PilotTHU…");
     void startAndroidBackend().then(() => render(root)).catch(error => {

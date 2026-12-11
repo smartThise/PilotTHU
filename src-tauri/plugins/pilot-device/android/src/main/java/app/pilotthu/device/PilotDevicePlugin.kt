@@ -53,6 +53,7 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
 
     override fun load(webView: WebView) {
         super.load(webView)
+        Thread { File(host.noBackupFilesDir, "pilot-runtime").deleteRecursively() }.start()
         host.runOnUiThread {
             val content = host.findViewById<View>(android.R.id.content)
             content.setOnApplyWindowInsetsListener { view, insets ->

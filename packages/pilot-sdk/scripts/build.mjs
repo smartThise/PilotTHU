@@ -453,6 +453,14 @@ if (portable) {
           contents: `import { formatTrustDeviceName } from '@onethu/core';
             export const trustDeviceName = async () => formatTrustDeviceName('PilotTHU', 'Android');`,
         }));
+        builder.onLoad({ filter: /\/sdk\/src\/notifications\/storage\.mjs$/ }, async args => {
+          const input = await readFile(args.path, "utf8");
+          return { loader: "js", contents: replaceExact(input, "let cursor = path.parse(target).root;", `
+            let cursor = process.cwd();
+            if (path.resolve(target) !== cursor && !path.resolve(target).startsWith(cursor + path.sep)) {
+              fail('NOTIFICATION_STORAGE_UNSAFE_PATH');
+            }`, "mobile-notification-storage-root") };
+        });
       },
     }, pilotSdkPatches],
   });

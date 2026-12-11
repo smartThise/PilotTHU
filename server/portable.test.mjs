@@ -133,3 +133,41 @@ test("Android reads r5's encrypted credential format and can remove a remembered
   await android.remove("2026000001");
   assert.equal(await r5.load("2026000001"), null);
 });
+
+test("Android adopts the existing campus session and reuses the SDK for authenticated reads", async t => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "pilot-portable-session-"));
+  const fingerprint = "b".repeat(32);
+  const username = "2026000001";
+  await writeFile(path.join(dataDir, "session.json"), JSON.stringify({
+    version: 1, epoch: 2,
+    device: { account: username, fingerprint, finger3: "fixture-device-trust" },
+    session: { username, fingerprint, finger3: "fixture-device-trust", savedAt: Date.now(),
+      cookiesJson: JSON.stringify([{ name: "sid", value: "fixture-session", domain: "id.tsinghua.edu.cn", path: "/", secure: true, hostOnly: true }]) },
+  }), { mode: 0o600 });
+  const requests = [];
+  const ports = fixture(dataDir, async wire => {
+    requests.push(wire);
+    const pathname = new URL(wire.url).pathname;
+    let type = "text/plain";
+    let body;
+    if (pathname === "/wengine-vpn/cookie") body = "XSRF-TOKEN=fixture-csrf;";
+    else if (pathname.endsWith("/grjbxx")) {
+      type = "application/json";
+      body = JSON.stringify({ result: "success", object: { ryh: username, xm: "测试账号" } });
+    } else throw new Error("Unexpected fixture path " + pathname);
+    return { url: wire.url, status: 200, headers: [["content-type", type]], body: Buffer.from(body).toString("base64") };
+  });
+  const android = await startBackend(ports);
+  t.after(async () => { await android.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const restored = await android.fetch("/__pilot/real/auth", {
+    method: "POST", body: JSON.stringify({ action: "restore", verify: true }),
+  }).then(response => response.json());
+  assert.equal(restored.session.authenticated, true);
+  assert.equal(restored.session.account, "***0001");
+  const reply = await android.fetch("/__pilot/real/call", {
+    method: "POST", body: JSON.stringify({ method: "user.info", args: [] }),
+  }).then(response => response.json());
+  assert.deepEqual(reply.value, { name: "测试账号", studentId: username });
+  assert.ok(requests.some(request => new URL(request.url).pathname.endsWith("/grjbxx")));
+  assert.ok(requests.every(request => request.method === "GET"));
+});
