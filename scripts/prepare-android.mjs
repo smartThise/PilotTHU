@@ -35,6 +35,14 @@ const readyManifest = manifest
     : activity.replace('android:name=".MainActivity"', `android:name=".MainActivity"\n            ${launcherIcon}`));
 if (readyManifest !== manifest) await writeFile(manifestFile, readyManifest);
 
+// Tauri's Android PluginManager creates a Jackson ObjectMapper during Activity
+// startup. Android's Class.getEnumConstants reflects on these enum methods.
+await writeFile(new URL("app/proguard-pilotthu.pro", project), `-keepclassmembers enum com.fasterxml.jackson.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+`);
+
 const propertiesFile = new URL("gradle.properties", project);
 const properties = await readFile(propertiesFile, "utf8");
 if (!/^android\.useAndroidX=true$/m.test(properties)) {
