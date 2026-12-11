@@ -1,0 +1,42 @@
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+
+const project = new URL("../src-tauri/gen/android/", import.meta.url);
+const resources = new URL("app/src/main/res/", project);
+const icons = new URL("../src-tauri/icons/android/", import.meta.url);
+const densities = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"];
+
+for (const density of densities) {
+  const folder = `mipmap-${density}/`;
+  const source = new URL(`${folder}ic_launcher.png`, icons);
+  const destination = new URL(folder, resources);
+  await mkdir(destination, { recursive: true });
+  await copyFile(source, new URL("ic_launcher.png", destination));
+  await copyFile(source, new URL("pilot_launcher_foreground.png", destination));
+}
+
+const adaptive = new URL("mipmap-anydpi-v26/", resources);
+await mkdir(adaptive, { recursive: true });
+await writeFile(new URL("ic_launcher.xml", adaptive), `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground android:drawable="@mipmap/pilot_launcher_foreground" />
+</adaptive-icon>
+`);
+
+const manifestFile = new URL("app/src/main/AndroidManifest.xml", project);
+const manifest = await readFile(manifestFile, "utf8");
+const launcherIcon = 'android:icon="@mipmap/ic_launcher"';
+const readyManifest = manifest
+  .replace(/<application\b[^>]*>/, application => application.includes("android:roundIcon=")
+    ? application
+    : application.replace(launcherIcon, `${launcherIcon}\n        android:roundIcon="@mipmap/ic_launcher"`))
+  .replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, activity => activity.includes("android:icon=")
+    ? activity
+    : activity.replace('android:name=".MainActivity"', `android:name=".MainActivity"\n            ${launcherIcon}`));
+if (readyManifest !== manifest) await writeFile(manifestFile, readyManifest);
+
+const propertiesFile = new URL("gradle.properties", project);
+const properties = await readFile(propertiesFile, "utf8");
+if (!/^android\.useAndroidX=true$/m.test(properties)) {
+  await writeFile(propertiesFile, properties.replace(/^android\.useAndroidX=.*\r?\n?/gm, "").trimEnd() + "\nandroid.useAndroidX=true\n");
+}

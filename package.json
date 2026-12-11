@@ -24,7 +24,7 @@
     "tauri:build:windows": "tauri build --config src-tauri/tauri.windows.conf.json",
     "tauri:build:linux": "tauri build --config src-tauri/tauri.linux.conf.json",
     "tauri:android:init": "tauri android init --config src-tauri/tauri.android.conf.json",
-    "tauri:android:build": "tauri android build --config src-tauri/tauri.android.conf.json",
+    "tauri:android:build": "node scripts/prepare-android.mjs && tauri android build --config src-tauri/tauri.android.conf.json",
     "tauri:ios:init": "tauri ios init --config src-tauri/tauri.ios.conf.json",
     "tauri:ios:build": "tauri ios build --config src-tauri/tauri.ios.conf.json",
     "build:sdk": "node packages/pilot-sdk/scripts/build.mjs"
