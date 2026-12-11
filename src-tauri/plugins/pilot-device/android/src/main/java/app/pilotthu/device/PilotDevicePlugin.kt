@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Insets
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -47,16 +48,19 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
             val content = host.findViewById<View>(android.R.id.content)
             content.setOnApplyWindowInsetsListener { view, insets ->
                 if (Build.VERSION.SDK_INT >= 30) {
-                    val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
-                    val bars = insets.getInsets(types)
-                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                    WindowInsets.CONSUMED
+                    val chrome = WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+                    val inset = insets.getInsets(chrome)
+                    val keyboard = insets.getInsets(WindowInsets.Type.ime())
+                    view.setPadding(inset.left, inset.top, inset.right, keyboard.bottom)
+                    WindowInsets.Builder(insets)
+                        .setInsets(chrome or WindowInsets.Type.ime(), Insets.NONE)
+                        .build()
                 } else {
                     @Suppress("DEPRECATION")
-                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                    view.setPadding(0, insets.systemWindowInsetTop, 0, 0)
                     @Suppress("DEPRECATION")
-                    insets.consumeSystemWindowInsets()
+                    insets.replaceSystemWindowInsets(insets.systemWindowInsetLeft, 0,
+                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
                 }
             }
             content.post { content.requestApplyInsets() }
