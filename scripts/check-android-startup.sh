@@ -59,7 +59,7 @@ PYUI
   for attempt in {1..10}; do
     if dump_window "$output/login.xml" &&
        grep -Eq '登录 PilotTHU|Sign in to PilotTHU|清华统一身份认证|Tsinghua single sign-on' "$output/login.xml"; then
-      fields=$(python3 - "$output/login.xml" <<'PYUI'
+      if fields=$(python3 - "$output/login.xml" <<'PYUI'
 import re, sys, xml.etree.ElementTree as ET
 
 def bounds(node):
@@ -82,8 +82,10 @@ for node in edit[:2]:
 x, y, right, low = bounds(edit[0])
 print((x + right) // 2, (y + low) // 2)
 PYUI
-) || return 1
-      break
+      ); then
+        break
+      fi
+      # Autofocus can resize the WebView before its accessible fields are repositioned.
     fi
     sleep 2
   done
