@@ -7,6 +7,7 @@
     "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
   },
   "permissions": [
+    "allow-pilot-ui",
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-set-badge-count",
@@ -16,7 +17,8 @@
       "allow": [
         { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" },
         { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition" },
-        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" }
+        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" },
+        { "url": "x-apple.systempreferences:com.apple.Notifications-Settings.extension" }
       ]
     },
     "dialog:default"

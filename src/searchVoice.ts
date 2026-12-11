@@ -29,11 +29,11 @@ export function useSearchVoice(onText: (text: string) => void, onMessage: (messa
       try {
         await invoke("pilot_speech_stop");
         await new Promise(resolve => window.setTimeout(resolve, 240));
-        if (!current.cancelled && mounted.current) {
-          const text = (await invoke<string>("pilot_speech_poll")).trim();
-          if (text) callbacks.current.onText(text);
-          else callbacks.current.onMessage("没有听清，请再按住说一次");
-        }
+        if (current.cancelled || !mounted.current) return;
+        const text = (await invoke<string>("pilot_speech_poll")).trim();
+        if (current.cancelled || !mounted.current) return;
+        if (text) callbacks.current.onText(text);
+        else callbacks.current.onMessage("没有听清，请再按住说一次");
       } catch (error) {
         if (mounted.current && !current.cancelled) reportPilotError("voice.finish", error);
       } finally {
@@ -60,16 +60,16 @@ export function useSearchVoice(onText: (text: string) => void, onMessage: (messa
     capture.current = current;
     setPhase("starting");
     void (async () => {
-      await invoke("pilot_speech_authorize");
-      if (!current.pressed || !mounted.current) {
+      const newlyAuthorized = await invoke<boolean>("pilot_speech_authorize");
+      if (newlyAuthorized || !current.pressed || !mounted.current) {
         capture.current = null;
         if (mounted.current) {
           setPhase("idle");
-          if (!current.cancelled) callbacks.current.onMessage("语音已就绪，请再次按住搜索框说话");
+          if (newlyAuthorized || !current.cancelled) callbacks.current.onMessage("语音已就绪，请再次按住搜索框说话");
         }
         return;
       }
-      await invoke("pilot_speech_start");
+      await invoke("pilot_speech_start", { language: document.documentElement.lang || "zh-CN" });
       if (!current.pressed || !mounted.current) {
         await invoke("pilot_speech_stop");
         capture.current = null;
@@ -91,11 +91,10 @@ export function useSearchVoice(onText: (text: string) => void, onMessage: (messa
       capture.current = null;
       if (mounted.current) {
         setPhase("idle");
-        if (!current.cancelled) {
-          reportPilotError("voice.start", error);
-          if (error === "VOICE_MICROPHONE_DENIED") callbacks.current.onMessage("麦克风权限未开启");
-          if (error === "VOICE_SPEECH_DENIED") callbacks.current.onMessage("语音识别权限未开启");
-        }
+        if (error === "VOICE_MICROPHONE_DENIED") callbacks.current.onMessage("麦克风权限未开启");
+        else if (error === "VOICE_SPEECH_DENIED") callbacks.current.onMessage("语音识别权限未开启");
+        else if (error === "VOICE_PERMISSION_PENDING") callbacks.current.onMessage("语音授权尚未完成");
+        else if (!current.cancelled) reportPilotError("voice.start", error);
       }
     });
   }, [enabled, supported, finish]);

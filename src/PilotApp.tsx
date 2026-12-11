@@ -16,7 +16,7 @@ import {
   type ModelTransport,
   type Viewport,
 } from "@pilotthu/brain";
-import { SearchOrb, ui, useUiLocale, type AtomHost, type DeadlineLabel, type OrbItem } from "@pilotthu/gui";
+import { isImeKey, SearchOrb, ui, useUiLocale, type AtomHost, type DeadlineLabel, type OrbItem } from "@pilotthu/gui";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildAmbientCandidates, type WasherAmbientSummary } from "./ambientFeed.ts";
@@ -26,7 +26,9 @@ import { CAPABILITIES, type CourseNoticeItem, type MockHomework } from "./mockDa
 import { allRefs, cardBalanceLabel, entityBreadcrumb, entityOptions, homeworkHint, optionPath, pointerCatalog, resolveCourseId, resolveOption, scheduleNextLabel, sortHomeworks, type PilotData } from "./pilotData.ts";
 import { collectPointers } from "./pointers.ts";
 import { fetchCloudDir, fetchCourseNotices, fetchHomeworkDetail, usePilotData, type HomeworkDetailPatch } from "./realData.ts";
-import { getPlatformInfo, isTauriRuntime, openMacPrivacySettings, type PilotPlatformInfo } from "./runtimeBridge.ts";
+import { getPlatformInfo, isTauriRuntime, type PilotPlatformInfo } from "./runtimeBridge.ts";
+import { canOpenDevicePermissionSettings, devicePlatform, openDevicePermissionSettings } from "./devicePermissions.ts";
+import { ANDROID_CAPSULE_KEY, buildHomeSnapshot, loadCapsuleEnabled, useAndroidSurfaces, type AndroidTarget } from "./androidSurfaces.ts";
 import { PilotCloudView } from "./CloudView.tsx";
 import { FilePreviewView, type PreviewTarget } from "./FilePreviewView.tsx";
 import { PilotGitLabView } from "./GitLabView.tsx";
@@ -37,6 +39,8 @@ import { RealSessionHost, type SessionSnapshot } from "./session.tsx";
 import { PilotOpRunner, PilotOpsDirectory, NS_LABEL, type DaemonOperation } from "./opRunner.tsx";
 import { PilotTraceView } from "./traceView.tsx";
 import { PilotWasherView, readSavedWasherBuilding } from "./washerView.tsx";
+import { fetchWasherData, namedWasherKind, resolveNamedWasherBuilding, washerReportStale, washerTypeMatches, type WasherBuilding } from "./washerData.ts";
+import { IfgoWashers } from "./IfgoWashers.tsx";
 import { PilotXkView } from "./XkView.tsx";
 import { PilotXiaoda } from "./XiaodaView.tsx";
 import { PilotReservations, reservationTabForOp } from "./Reservations.tsx";
@@ -55,12 +59,16 @@ import { pilotFetch, reportPilotError } from "./diagnostics.ts";
 import { ThirdPartyAuthPanel } from "./integrationsPanel.tsx";
 import { useFogPresence } from "./fogPresence.ts";
 import { parseCampusIntent, type CampusIntent } from "./campusIntent.ts";
-import { independentCampusActions, isDirectHomeworkRequest, parseEverydayIntent, type EverydayIntent } from "./everydayIntent.ts";
+import { independentCampusActions, isDirectHomeworkRequest, parseEverydayIntent, parseXiaodaEntry, type EverydayIntent } from "./everydayIntent.ts";
 import { IFGO_CAPABILITIES, parseIfgoPlan, type IfgoPlan } from "./ifgoPlan.ts";
 import { IfgoPlanCards } from "./IfgoPlanCards.tsx";
 import { IfgoAction, warmLibrarySeat } from "./IfgoActions.tsx";
 import type { LibraryBooking } from "./libraryAreas.ts";
 import { IfgoEveryday } from "./IfgoEveryday.tsx";
+import { IfgoKnowledge, KnowledgeCard } from "./IfgoKnowledge.tsx";
+import { lookupThubookKnowledge } from "./ifgoKnowledgeLookup.ts";
+import { PilotThubook } from "./ThubookView.tsx";
+import type { ThubookExcerpt } from "./thubookSearch.ts";
 import { useLearningSync } from "./learningSync.ts";
 import { commandSearchText, useCommandTrace } from "./commandAccess.tsx";
 import { useCampusRefresh } from "./campusRefresh.ts";
@@ -243,6 +251,12 @@ export function PilotApp() {
   const [wantReal, setWantReal] = useState(() => !new URLSearchParams(window.location.search).has("demo"));
   const [session, setSession] = useState<SessionSnapshot | null>(null);
   const [platformInfo, setPlatformInfo] = useState<PilotPlatformInfo | null>(null);
+  const permissionPlatform = devicePlatform(platformInfo);
+  const [capsuleEnabled, setCapsuleEnabled] = useState(loadCapsuleEnabled);
+  const changeCapsule = useCallback((enabled: boolean) => {
+    localStorage.setItem(ANDROID_CAPSULE_KEY, enabled ? "1" : "0");
+    setCapsuleEnabled(enabled);
+  }, []);
   const root = useRef<HTMLDivElement>(null);
   const brainSaveTimerRef = useRef<number | null>(null);
   const [daemonOps, setDaemonOps] = useState<DaemonOperation[]>([]);
@@ -279,6 +293,7 @@ export function PilotApp() {
   const [orbActive, setOrbActive] = useState(false);
   const [intentBusy, setIntentBusy] = useState(false);
   const [semanticPlan, setSemanticPlan] = useState<{ query: string; engine: LlmJevEngine; plan: IfgoPlan | null }>();
+  const [washerLookup, setWasherLookup] = useState<{ query: string; plan: IfgoPlan }>();
   const [selectedEntity, setEntity] = useState<EntityRef | null>(null);
   const [startupPage, setStartupPage] = useState(loadStartupPage);
   const [history, setHistory] = useState<EntityRef[]>([]);
@@ -447,6 +462,7 @@ export function PilotApp() {
   useEffect(() => {
     if (guideVisible || loginOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isImeKey(e)) return;
       const target = e.target as HTMLElement | null;
       const editing = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable));
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (!editing && e.key === "/")) {
@@ -603,7 +619,7 @@ export function PilotApp() {
   useEffect(() => {
     if (mode !== "real" || !entity || (session?.status !== "ready" && real.status !== "ready")) return;
     if (
-      (entity.kind === "hub" && ["cloud_repos", "gitlab", "xk", "xiaoda"].includes(entity.id)) ||
+      (entity.kind === "hub" && ["cloud_repos", "gitlab", "xk", "xiaoda", "thubook"].includes(entity.id)) ||
       entity.kind === "gitlab_repo" ||
       entity.kind === "gitlab_tree"
     ) {
@@ -831,10 +847,10 @@ export function PilotApp() {
     [...deadlineByRef.values()].filter(deadline => deadline.tone === "red").length, [deadlineByRef]);
   const appBadgeCount = mode === "real" && !loginOpen ? urgentDeadlineCount : 0;
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || permissionPlatform === "android" || permissionPlatform === "pending") return;
     void getCurrentWindow().setBadgeCount(appBadgeCount || undefined)
       .catch(error => reportPilotError("app.badge", error));
-  }, [appBadgeCount]);
+  }, [appBadgeCount, permissionPlatform]);
 
   const entityItems = useMemo(() => {
     const base = entityOptions(data).map(item => {
@@ -934,14 +950,21 @@ export function PilotApp() {
 
   const localEverydayAction = useMemo(() => explicitOp ? null : parseEverydayIntent(query), [explicitOp, query]);
   const localCampusAction = useMemo(() => explicitOp ? null : parseCampusIntent(query), [explicitOp, query]);
-  const xiaodaDraft = explicitOp ? undefined : /^(?:IFGO\s+)?(?:我想\s*)?(?:问\s*清小搭|ask xiaoda)[\s:：，,]*(.*)$/is.exec(query.trim())?.[1];
+  const xiaodaEntry = useMemo(() => explicitOp ? null : parseXiaodaEntry(query), [explicitOp, query]);
+  const xiaodaDraft = xiaodaEntry?.kind === "ask" ? xiaodaEntry.question : undefined;
   const localRead = localEverydayAction?.kind === "read" ? localEverydayAction : null;
-  const planCandidate = !explicitOp && xiaodaDraft === undefined && query.trim().length >= 3 && !isDirectHomeworkRequest(query, localEverydayAction);
-  const currentPlan = semanticPlan?.query === query && semanticPlan.engine === llmEngine ? semanticPlan : null;
+  const thubookEntry = !explicitOp && /^(?:(?:打开|看看?|进入|查看)\s*)?(?:thubook|thu\s*手册|清华手册|校园手册|新生词典|campus handbook)$/i.test(query.trim());
+  const planCandidate = !explicitOp && !xiaodaEntry && !thubookEntry && query.trim().length >= 3 &&
+    !isDirectHomeworkRequest(query, localEverydayAction);
+  const currentPlan = planCandidate && semanticPlan?.query === query && semanticPlan.engine === llmEngine ? semanticPlan : null;
   const planning = Boolean(llmEngine && planCandidate && !currentPlan);
+  const modelHasWasherLookup = currentPlan?.plan?.steps.some(step => step.tool === "washers") === true;
+  const washerKind = planCandidate && !modelHasWasherLookup ? namedWasherKind(query) : undefined;
+  const groundedWasherPlan = washerKind && washerLookup?.query === query ? washerLookup.plan : null;
+  const handbookSearch = !explicitOp && !xiaodaEntry && !thubookEntry && !groundedWasherPlan && query.trim().length >= 2;
   const everydayAction = localEverydayAction;
   const quickAction = localRead?.view === "classrooms" || localRead?.actions?.length ? null : localCampusAction;
-  const structuredInput = xiaodaDraft !== undefined || Boolean(planning || currentPlan?.plan || quickAction || everydayAction);
+  const structuredInput = Boolean(xiaodaEntry || thubookEntry || planning || currentPlan?.plan || quickAction || everydayAction);
   const canWarmLibrary = mode === "real" && session?.status === "ready";
 
   useEffect(() => {
@@ -966,6 +989,23 @@ export function PilotApp() {
     }, 260);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [orbActive, llmEngine, query, planCandidate, canWarmLibrary, localCampusAction]);
+
+  useEffect(() => {
+    if (!orbActive || !washerKind) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(() => {
+      void fetchWasherData(null, { catalog: true, signal }).then(({ groups }) => {
+        if (signal.aborted) return;
+        const place = resolveNamedWasherBuilding(groups ?? [], query);
+        if (place) setWasherLookup({ query, plan: {
+          steps: [{ id: "a", tool: "washers", input: { ...place, kind: washerKind } }],
+          show: ["a"], needs: [],
+        } });
+      }).catch(() => undefined);
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [orbActive, query, washerKind]);
 
   const baseLlmCandidates = useMemo(() => {
     const out: typeof primaryItems = [];
@@ -1102,7 +1142,9 @@ export function PilotApp() {
   }, [ranked, activeLlmMap, activeEmbedMap]);
 
   const results: OrbItem[] = useMemo(() => {
+    if (thubookEntry) return [{ id: "hub:thubook", label: "THUBook", path: pathOf("hub:thubook"), hint: ui("清华手册") }];
     if (xiaodaDraft !== undefined) return [{ id: "op:xiaoda.ask", label: ui("问清小搭"), path: ui("清小搭") }];
+    if (xiaodaEntry?.kind === "browse") return [{ id: "hub:xiaoda", label: ui("清小搭"), path: pathOf("hub:xiaoda") }];
     const q = query.trim();
     const typed = q.length > 0;
     const list = typed
@@ -1121,7 +1163,7 @@ export function PilotApp() {
       path: pathOf(r.id),
       deadline: deadlineByRef.get(r.id),
     }));
-  }, [mergedRanked, query, xiaodaDraft, locale, activeLlmMap, activeEmbedMap, labelOf, hintOf, pathOf, displayResult, displayHint, deadlineByRef]);
+  }, [mergedRanked, query, xiaodaEntry, xiaodaDraft, thubookEntry, locale, activeLlmMap, activeEmbedMap, labelOf, hintOf, pathOf, displayResult, displayHint, deadlineByRef]);
 
 
   // A saved residence can inform IF predictions while the search is open.
@@ -1130,17 +1172,14 @@ export function PilotApp() {
     const saved = readSavedWasherBuilding();
     if (!saved) return;
     let cancelled = false;
-    const sp = new URLSearchParams({ id: saved.id });
-    if (saved.name) sp.set("name", saved.name);
-    if (saved.provider) sp.set("provider", saved.provider);
-    void pilotFetch(`/__pilot/washer?${sp.toString()}`, { headers: { Accept: "application/json" } })
-      .then((res) => (res.ok ? (res.json() as Promise<{ ok?: boolean; building?: { name?: string; provider?: string }; rooms?: Array<{ washers?: Array<{ status?: string }> }> }>) : null))
+    void fetchWasherData(saved)
       .then((payload) => {
         if (cancelled || !payload?.ok || !payload.building?.name) return;
         let idle = 0;
         let total = 0;
         for (const rm of payload.rooms ?? []) {
           for (const w of rm.washers ?? []) {
+            if (!washerTypeMatches(w, "washer") || washerReportStale(w.updateTime) || !["idle", "working"].includes(w.status ?? "")) continue;
             total++;
             if (w.status === "idle") idle++;
           }
@@ -1795,8 +1834,8 @@ export function PilotApp() {
     ));
   };
   const orbPresence = useFogPresence(canvasInteractive && orbActive ? { query, suggestions: ifSuggestions, results,
-    plan: xiaodaDraft === undefined ? currentPlan?.plan : null, planning,
-    action: xiaodaDraft === undefined ? quickAction : null, everyday: xiaodaDraft === undefined ? everydayAction : null } : null);
+    plan: currentPlan?.plan, washerPlan: groundedWasherPlan, planning, handbookSearch,
+    action: xiaodaEntry || thubookEntry ? null : quickAction, everyday: xiaodaEntry || thubookEntry ? null : everydayAction } : null);
   const canUseActions = mode === "real" && session?.status === "ready";
   const orbAction = orbPresence.content?.action;
   const orbEveryday = orbPresence.content?.everyday;
@@ -1816,17 +1855,36 @@ export function PilotApp() {
       connected={canUseActions} model={llmEngine} allowed={allowMutations} busy={intentBusy}
       onBusy={setIntentBusy} onDone={actionCompleted} onLogin={openLogin} open={openActionDestination} />
   );
+  const openThubookSource = (source: ThubookExcerpt) => openActionDestination({
+    kind: "hub", id: "thubook", label: "THUBook", meta: { path: source.path, anchor: source.anchor },
+  });
+  const openWasher = (building?: WasherBuilding) => openActionDestination({
+    kind: "hub", id: "washer", label: ui("宿舍洗衣机"), meta: building ? { washerBuilding: building } : undefined,
+  });
+  const lookupKnowledge = useCallback((question: string, hoursOn: string | undefined, signal: AbortSignal) =>
+    lookupThubookKnowledge(question, { model: llmEngine, locale, hoursOn, signal }), [llmEngine, locale]);
+  const renderKnowledge = (question: string, id: string, settleMs?: number, optional?: boolean) =>
+    <IfgoKnowledge key={actionKey + ":" + id + ":" + question} question={question} model={llmEngine}
+      onRead={openThubookSource} settleMs={settleMs} optional={optional} />;
   const orbPlan = orbPresence.content?.plan;
-  const actionPanel = orbPlan ? <IfgoPlanCards key={actionKey} plan={orbPlan} query={orbPresence.content?.query ?? ""} data={data}
-    connected={canUseActions} onLogin={openLogin} open={slot => openActionDestination(slot.ref ?? calendarRef(slot.date))}
+  const renderPlan = (plan: IfgoPlan, key: string) => <IfgoPlanCards key={key} plan={plan} query={orbPresence.content?.query ?? ""} data={data}
+    connected={canUseActions} lookupKnowledge={lookupKnowledge} onLogin={openLogin} open={slot => openActionDestination(slot.ref ?? calendarRef(slot.date))}
     render={(card, id, onBooked) => card.kind === "action" ? renderCampusAction(card.intent, id, onBooked)
-      : card.kind === "everyday" ? renderEveryday(card.intent, id) : null} />
+      : card.kind === "everyday" ? renderEveryday(card.intent, id)
+        : card.kind === "knowledge" ? <KnowledgeCard result={card.result} onRead={openThubookSource} />
+          : card.kind === "washers" ? <IfgoWashers card={card} open={openWasher} /> : null} />;
+  const mainActionPanel = orbPlan ? renderPlan(orbPlan, actionKey)
     : orbPresence.content?.planning && (orbAction || orbEveryday || (orbPresence.content.query?.length ?? 0) >= 12)
       ? <p className="ifgo-action-note ifgo-action" role="status">{ui("正在准备结果…")}</p>
     : orbAction ? renderCampusAction(orbAction) : orbEveryday ? <>
     {renderEveryday(orbEveryday, "fallback")}
     {orbEveryday.kind === "read" && orbEveryday.actions?.map(action => renderCampusAction(action))}
   </> : null;
+  const washerPlan = orbPresence.content?.washerPlan;
+  const actionPanel = washerPlan ? <>
+    {renderPlan(washerPlan, actionKey + ":washer")}
+    {mainActionPanel}
+  </> : mainActionPanel;
   const ifgoPresence = useFogPresence(canvasInteractive ? ifgoWithFeed : null);
   const timetablePresence = useFogPresence(canvasInteractive ? timetableEvent : null);
   const messagesPresence = useFogPresence(canvasInteractive && messagesOpen ? true : null);
@@ -1838,6 +1896,29 @@ export function PilotApp() {
   const agendaKey = entity?.kind === "hub" && ["trace", "deadlines"].includes(entity.id) ? domainCacheKey(entity) : null;
   const agendaEntry = agendaKey ? domainStore[agendaKey] : undefined;
   const agendaData = (agendaEntry?.data ?? {}) as CampusAgendaData;
+
+  const androidSnapshot = useMemo(() => permissionPlatform === "android" ? buildHomeSnapshot({
+    data,
+    agenda: (activeAgendaEntry?.data ?? {}) as CampusAgendaData,
+    active: mode === "real" && real.status === "ready" && !loginOpen,
+    demo: !wantReal && !loginOpen,
+    capsule: capsuleEnabled,
+    now: deadlineOrderAt,
+    suggestion: ifSuggestions[0],
+  }) : undefined, [permissionPlatform, activeAgendaEntry, capsuleEnabled, data, deadlineOrderAt, ifSuggestions, loginOpen, mode, real.status, wantReal]);
+  const openAndroidTarget = useCallback((target: AndroidTarget) => {
+    setSettingsOpen(false);
+    setQuery("");
+    if (target === "messages") { openMessages(); return; }
+    setMessagesOpen(false);
+    setIfgo(null);
+    setTimetableEvent(null);
+    if (target === "ifgo") { setOrbActive(true); return; }
+    setOrbActive(false);
+    const ref = target === "card" ? data.card.ref : target === "timetable" ? data.schedule.ref : resolveOption(data, "hub:homeworks");
+    if (ref) openEntity(ref);
+  }, [data, openEntity, openMessages]);
+  useAndroidSurfaces(androidSnapshot, canvasInteractive && !guideVisible, openAndroidTarget);
 
   return (
     <div ref={root} className="pt-root pilot-shell">
@@ -1890,6 +1971,7 @@ export function PilotApp() {
                 <PilotTraceView
                   data={data}
                   sources={agendaData}
+                  permissionPlatform={permissionPlatform}
                   date={entity.meta?.date ? agendaDate(entity.meta.date) : undefined}
                   stopId={typeof entity.meta?.stopId === "string" ? entity.meta.stopId : undefined}
                   onOpenRef={(r) => openEntity(r)}
@@ -1908,7 +1990,8 @@ export function PilotApp() {
                   }}
                 />
               ) : entity?.kind === "hub" && entity.id === "washer" && mode === "real" ? (
-                <PilotWasherView onSummary={setWasherSummary} refreshKey={refreshKey} />
+                <PilotWasherView key={JSON.stringify(entity.meta?.washerBuilding ?? null)}
+                  initialBuilding={entity.meta?.washerBuilding as WasherBuilding | undefined} onSummary={setWasherSummary} refreshKey={refreshKey} />
               ) : (entity?.kind === "hub" && entity.id === "cloud_repos" && mode === "real") ||
                 (entity?.kind === "cloud_node" && mode === "real" && parseCloudRefId(entity.id)?.kind === "dir") ? (
                 (() => {
@@ -1952,6 +2035,10 @@ export function PilotApp() {
                   initialAgent={typeof entity.meta?.agent === "string" ? entity.meta.agent : undefined}
                   initialConversation={typeof entity.meta?.conversation === "string" ? entity.meta.conversation : undefined}
                   onNeedLogin={openLogin} />
+              ) : entity?.kind === "hub" && entity.id === "thubook" ? (
+                <PilotThubook key={JSON.stringify([entity.meta?.path, entity.meta?.anchor])}
+                  initialPath={typeof entity.meta?.path === "string" ? entity.meta.path : undefined}
+                  initialAnchor={typeof entity.meta?.anchor === "string" ? entity.meta.anchor : undefined} />
               ) : entity?.kind === "hub" && (entity.id === "bookings" || entity.id === "venue") ? (
                 <PilotReservations
                   key={`${session?.user ?? ""}:${entity.id}:${entity.meta?.reservationTab ?? ""}:${entity.meta?.reservationRecords ?? ""}:${entity.meta?.sport ?? ""}:${entity.meta?.date ?? ""}`}
@@ -2068,6 +2155,9 @@ export function PilotApp() {
                 suggestions={orbPresence.content?.suggestions ?? ifSuggestions}
                 results={orbPresence.content?.results ?? results}
                 actionPanel={actionPanel}
+                searchSummary={orbPresence.content?.handbookSearch && !orbPresence.content.planning &&
+                  !orbPlan?.steps.some(step => step.tool === "knowledge" || step.tool === "washers")
+                  ? renderKnowledge(orbPresence.content.query, "handbook", 180, true) : undefined}
                 actionBusy={intentBusy}
                 voice={voiceControl}
                 onPick={query.trim() ? pick : pickPrediction}
@@ -2104,6 +2194,7 @@ export function PilotApp() {
       {settingsPresence.content && (
         <SettingsDrawer
           leaving={settingsPresence.leaving}
+          platformInfo={platformInfo}
           user={mode === "real" ? session?.user ?? data.account ?? (real.status === "ready" ? real.account : null) : "离线演示"}
           accountNote={
             platformInfo?.backendMode === "native-mobile"
@@ -2123,6 +2214,8 @@ export function PilotApp() {
           cacheCount={cacheCount}
           voiceEnabled={searchVoice.enabled}
           voiceSupported={searchVoice.supported}
+          capsuleEnabled={capsuleEnabled}
+          onCapsuleChange={changeCapsule}
           learningSync={learningSync}
           commands={daemonOps}
           refreshCommandTrace={refreshCommandTrace}
@@ -2174,9 +2267,9 @@ export function PilotApp() {
         <button type="button" onClick={() => { void requestRefresh(); }} disabled={refreshing}>{ui("刷新")}</button>
       </div>}
       {toast && <div className="pilot-toast" role="status">{ui(toast)}
-        {(toast === "麦克风权限未开启" || toast === "语音识别权限未开启") && platformInfo?.os === "macos" &&
+        {(toast === "麦克风权限未开启" || toast === "语音识别权限未开启") && canOpenDevicePermissionSettings(permissionPlatform) &&
           <button type="button" className="pilot-tool" onClick={() => {
-            void openMacPrivacySettings(toast === "麦克风权限未开启" ? "Microphone" : "SpeechRecognition")
+            void openDevicePermissionSettings(permissionPlatform, toast === "麦克风权限未开启" ? "microphone" : "speech")
               .catch(error => reportPilotError("voice.settings", error));
           }}>{ui("打开系统权限")}</button>}
       </div>}

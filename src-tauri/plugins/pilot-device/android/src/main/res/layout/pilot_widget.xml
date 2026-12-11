@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pilot_widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/pilot_widget_bg" android:orientation="vertical" android:gravity="center_vertical"
+    android:paddingHorizontal="16dp" android:paddingVertical="10dp">
+    <TextView android:id="@+id/pilot_widget_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="@color/pilot_widget_secondary" android:textSize="12sp" android:fontFamily="sans-serif-medium"
+        android:singleLine="true" android:ellipsize="end"/>
+    <TextView android:id="@+id/pilot_widget_main" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="3dp" android:text="@string/pilot_widget_open" android:textColor="@color/pilot_widget_main"
+        android:textSize="21sp" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end"/>
+    <TextView android:id="@+id/pilot_widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="@color/pilot_widget_secondary" android:textSize="12sp" android:singleLine="true"
+        android:ellipsize="end" android:visibility="gone"/>
+</LinearLayout>

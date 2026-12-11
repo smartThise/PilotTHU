@@ -16,6 +16,24 @@ import { smartSelectionMessages, validateSmartSelection, SMART_SELECTION_MODEL }
 import { automaticTimeWindow, timedSlots, timelineLanes } from "../packages/pilot-gui/src/atoms/weekTimeline.ts";
 import { nextIfgoPage } from "../packages/pilot-gui/src/chrome/ifgoFeed.ts";
 import { ifgoDeadlineLabel, ifgoDeadlineLearningWeight, ifgoDeadlinePriority, prioritizeIfgoDeadlines } from "./ifgoDeadline.ts";
+import { parseThubookIndex, rankThubook, thubookDefinition, thubookLocation } from "./thubookSearch.ts";
+
+test("THUBook preserves terms and distinguishes named facilities from mentions in other sections", () => {
+  const record = (path, fields) => 'path:' + JSON.stringify(path) + ',pathLocale:"/",extraFields:' + JSON.stringify(fields);
+  const index = parseThubookIndex([
+    record("/term.html", ["词典\x1f# 词典", "院系别称\x1f# 院系别称 贵系：计算机系。"]),
+    record("/dining.html", ["食堂\x1f# 食堂", "清芬园\x1f# 清芬园 晚餐 17:00–19:00"]),
+    record("/market.html", ["超市\x1f# 超市", "清芬店\x1f# 清芬店 营业至23:30"]),
+    record("/cafe.html", ["咖啡\x1f# 咖啡", "咖啡店\x1f# 咖啡店 清芬一楼 营业至20:00"]),
+  ].join(";"));
+  const meaning = rankThubook(index, "贵系什么意思");
+  assert.equal(meaning[0].anchor, "院系别称");
+  const hours = rankThubook(index, "清芬几点下班");
+  assert.deepEqual(hours.map(result => result.anchor).sort(), ["清芬园", "清芬店"]);
+  assert.deepEqual(thubookLocation("https://thubook.help/thubook/term.html#院系别称"), { path: "/thubook/term", anchor: "院系别称" });
+  assert.equal(thubookLocation("https://example.com/thubook/term"), null);
+  assert.equal(thubookDefinition("贵系", rankThubook(index, "贵系")).answer, "贵系 · 计算机系");
+});
 
 test("every search directory title, hint, description and breadcrumb has English text", () => {
   const messages = { ...ONETHU_ENGLISH, ...UI_ENGLISH };
@@ -859,4 +877,149 @@ test("a library calendar draft waits for a confirmed seat and independent work s
   const booking = { date: "2026-12-12", start: "08:00", end: "12:00", location: "北馆(李文正馆) · 二层 · A01" };
   await runIfgoPlan(plan, { ...env, bookings: { b: booking } }, (id, item) => { results[id] = item; });
   assert.deepEqual(results.c.card.intent, { kind: "calendar", title: "图书馆预约", ...booking, allDay: false });
+});
+
+test("explicit Xiaoda entry is a navigation target and does not consume compound campus requests", async () => {
+  const { parseXiaodaEntry } = await import("./everydayIntent.ts");
+  for (const query of ["看看清华智能体", "IFGO 打开清小搭", "我想看看清华大学智能体平台。", "show me Tsinghua AI agents"]) {
+    assert.deepEqual(parseXiaodaEntry(query), { kind: "browse" }, query);
+  }
+  assert.deepEqual(parseXiaodaEntry("问清小搭：培养方案在哪？"), { kind: "ask", question: "培养方案在哪？" });
+  assert.deepEqual(parseXiaodaEntry("ask Xiaoda"), { kind: "ask", question: "" });
+  for (const query of ["看看清华智能体，顺便查余额", "看看清华智能体的最新公告", "智能体课程的最新通知"]) {
+    assert.equal(parseXiaodaEntry(query), null, query);
+  }
+});
+
+test("IFGO uses source-verified opening hours for a calendar draft without blocking an independent recharge", async () => {
+  const { parseIfgoPlan, runIfgoPlan } = await import("./ifgoPlan.ts");
+  const { verifyPublishedHours } = await import("./ifgoKnowledgeLookup.ts");
+  const { MOCK_DATA } = await import("./pilotData.ts");
+  const query = "我想查询一下清芬园关门时间，然后明天定一个他开门时间的日程，然后给校园卡充值20";
+  const date = "2026-12-12";
+  const sources = [
+    { title: "食堂", path: "/thubook/dining", anchor: "清芬园", excerpt: "# 清芬园 早餐 6:30 - 9:00 晚餐 17:00 - 19:00" },
+    { title: "超市", path: "/thubook/market", anchor: "清芬店", excerpt: "# 清芬店 营业时间 8:30 - 23:30" },
+  ];
+  const modelEvidence = { venue: "清芬园", source: 0, opening: "6:30 - 9:00", closing: "17:00 - 19:00" };
+  const verified = verifyPublishedHours(modelEvidence, date, sources);
+  assert.ok(verified);
+  assert.equal(verifyPublishedHours({ ...modelEvidence, source: 1 }, date, sources), undefined);
+  assert.equal(verifyPublishedHours({ ...modelEvidence, opening: "7:00 - 9:00" }, date, sources), undefined);
+
+  const plan = parseIfgoPlan({ s: [
+    ["knowledge", { question: "清芬园关门时间", hoursOn: date }],
+    ["calendar", { hours: "$a.hours", at: "opening", title: "清芬园开门" }],
+    ["recharge", { quote: "给校园卡充值20" }],
+  ], show: ["b", "c"] });
+  assert.deepEqual(plan.show, ["a", "b", "c"]);
+  const env = { query, today: "2026-12-11", now: Date.parse("2026-12-11T12:00Z"), data: MOCK_DATA,
+    signal: new AbortController().signal, read: async () => assert.fail("drafts must neither write nor query the calendar"),
+  };
+  async function run(hours) {
+    const cards = {};
+    const order = [];
+    let allowEvidence;
+    const evidence = new Promise(resolve => { allowEvidence = resolve; });
+    const flight = runIfgoPlan(plan, {
+      ...env,
+      lookupKnowledge: async (question, onDate) => {
+        assert.equal(question, "清芬园关门时间");
+        assert.equal(onDate, date);
+        await evidence;
+        return { sources, hours };
+      },
+    }, (id, result) => { order.push(id); cards[id] = result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(order, ["c"]);
+    assert.equal(cards.c.card.intent.amount, "20");
+    allowEvidence();
+    await flight;
+    return cards;
+  }
+  const ready = await run(verified.hours);
+  assert.deepEqual(ready.b.card.intent, { kind: "calendar", title: "清芬园开门", date, start: "06:30", end: "07:00",
+    location: "清芬园", allDay: false, publishedHours: true });
+  assert.equal(ready.a.card.result.hours.closesAt, "19:00");
+  const unverified = await run(undefined);
+  assert.equal(unverified.b.status, "error");
+  assert.equal(unverified.c.status, "ready");
+
+  const older = parseIfgoPlan({ s: [
+    ["knowledge", { question: "清芬园关门时间" }],
+    ["calendar", { date, start: "$a.start", end: "$a.end" }],
+  ] });
+  assert.equal(older.steps[0].input.hoursOn, date);
+  assert.equal(older.steps[1].input.hours, "$a.hours");
+  assert.equal(older.steps[1].input.at, "opening");
+});
+
+test("IFGO laundry reads use the device catalog, preserve floors and keep both wings of a shorthand building", async () => {
+  const { parseIfgoPlan, runIfgoPlan } = await import("./ifgoPlan.ts");
+  const { namedWasherKind, resolveNamedWasherBuilding, washerBuildingMatches, washerReportStale, washerTypeMatches } = await import("./washerData.ts");
+  const { MOCK_DATA } = await import("./pilotData.ts");
+  const east = { id: "east", name: "南区14号楼东", provider: "jieli" };
+  const west = { id: "west", name: "南区14号楼西", provider: "jieli" };
+  const adjacent = { id: "other", name: "南区140号楼" };
+  const another = { id: "south13", name: "南区13号楼" };
+  const groups = [{ name: "南区宿舍", buildings: [east, west, adjacent, another] }];
+  assert.equal(namedWasherKind("看看南13的洗衣机"), "washer");
+  assert.equal(namedWasherKind("南13 附近的洗衣店"), undefined);
+  assert.deepEqual(resolveNamedWasherBuilding(groups, "看看南区十三号楼的三层滚筒"), { building: "南13", floor: 3 });
+  assert.deepEqual(resolveNamedWasherBuilding(groups, "查南１４西楼的三层烘干机"), { building: "南14西", floor: 3 });
+  assert.deepEqual(resolveNamedWasherBuilding(groups, "南13楼的洗衣机"), { building: "南13", floor: undefined });
+  assert.equal(resolveNamedWasherBuilding(groups, "看看南99的洗衣机"), undefined);
+  assert.equal(resolveNamedWasherBuilding(groups, "南13和南14的洗衣机"), undefined);
+  assert.deepEqual(washerBuildingMatches(groups, "南14"), [east, west]);
+  assert.deepEqual(washerBuildingMatches(groups, "南14西楼"), [west]);
+  assert.deepEqual(washerBuildingMatches(groups, "南99", east), []);
+  const supportingDevice = { type: "烘干机", status: "idle", updateTime: "2025-08-31" };
+  assert.equal(washerTypeMatches(supportingDevice, "washer"), false);
+  assert.equal(washerReportStale(supportingDevice.updateTime, Date.parse("2026-12-11")), true);
+  const plan = parseIfgoPlan({ s: [["washers", { building: "南14", floor: 3, kind: "washer" }]] });
+  const calls = [], result = {};
+  await runIfgoPlan(plan, {
+    query: "查一下南14三楼洗衣机", today: "2026-12-11", now: Date.parse("2026-12-11"), data: MOCK_DATA,
+    signal: new AbortController().signal,
+    read: () => assert.fail("laundry status must not use the authenticated campus call"),
+    readWashers: async (target, options) => {
+      calls.push(target?.id ?? "catalog");
+      if (options?.catalog) return { groups };
+      if (target.id === "west") throw Error("provider error");
+      return { rooms: [{ floor: "二层", washers: [{ type: "洗衣机" }] }, { floor: "三层", washers: [supportingDevice] }] };
+    },
+  }, (id, row) => { result[id] = row; });
+  assert.deepEqual(calls, ["catalog", "east", "west"]);
+  assert.equal(result.a.card.device, "washer");
+  assert.deepEqual(result.a.card.sections[0].rooms, [{ floor: "三层", washers: [supportingDevice] }]);
+  assert.equal(result.a.card.sections[1].failed, true);
+});
+
+test("washer directory resolves numbered units, campus shorthand and records from multiple providers", async () => {
+  const { resolveNamedWasherBuilding, washerBuildingMatches, washerFloorMatches } = await import("./washerData.ts");
+  const second = { id: "8-2", name: "紫荆8号楼2单元" };
+  const third = { id: "8-3", name: "紫荆8号楼3单元" };
+  const ten = { id: "10", name: "紫荆10号楼" };
+  const nearby = { id: "80", name: "紫荆80号楼" };
+  const base = { id: "s10", name: "南区10号楼", provider: "jieli" };
+  const wing = { id: "s10n", name: "南区10号楼北", provider: "jieli" };
+  const otherProvider = { id: "s10", name: "清华大学南区10号楼", provider: "haile" };
+  const onFloor = { id: "chem2", name: "清华大学化学系2层", provider: "haile" };
+  const groups = [
+    { name: "紫荆公寓", buildings: [second, third, ten, nearby] },
+    { name: "南区宿舍", buildings: [base, wing] },
+    { name: "海乐生活", buildings: [otherProvider, onFloor] },
+  ];
+  assert.deepEqual(washerBuildingMatches(groups, "紫荆8"), [second, third]);
+  assert.deepEqual(washerBuildingMatches(groups, "紫荆8号楼2单元"), [second]);
+  assert.deepEqual(washerBuildingMatches(groups, "紫十"), [ten]);
+  assert.deepEqual(washerBuildingMatches(groups, "南10"), [base, wing, otherProvider]);
+  assert.deepEqual(washerBuildingMatches(groups, "南10北楼"), [wing]);
+  assert.deepEqual(washerBuildingMatches(groups, "化学系二层"), [onFloor]);
+  assert.deepEqual(resolveNamedWasherBuilding(groups, "看看紫八二单元三楼的洗衣机"),
+    { building: "紫荆8号楼2单元", floor: 3 });
+  assert.equal(resolveNamedWasherBuilding(groups, "看看紫八一单元的洗衣机"), undefined);
+  assert.equal(resolveNamedWasherBuilding(groups, "看看紫8二单元和紫8三单元的洗衣机"), undefined);
+  assert.equal(washerFloorMatches({ floor: "海乐生活" }, 2, onFloor), true);
+  assert.equal(washerFloorMatches({ floor: "海乐生活" }, 3, onFloor), false);
 });

@@ -2171,15 +2171,19 @@ async function main() {
           const id = (url.searchParams.get("id") ?? "").trim();
           const name = (url.searchParams.get("name") ?? "").trim();
           const provider = (url.searchParams.get("provider") ?? "jieli").trim();
-          const fetchLike = (input, init) => fetch(input, init);
+          const fetchLike = (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8500) });
           let groups = washerGroupsCache.groups;
           if (groups.length === 0 || Date.now() - washerGroupsCache.at > WASHER_TTL_MS) {
             groups = await getWasherBuildingGroups(fetchLike).catch(() => groups);
             if (groups.length > 0) washerGroupsCache = { at: Date.now(), groups };
           }
+          if (url.searchParams.get("catalog") === "1") {
+            sendJson(res, 200, groups.length ? { ok: true, groups } : { ok: false, code: "WASHER_UNAVAILABLE" });
+            return;
+          }
           const first = groups.flatMap((g) => g.buildings ?? [])[0] ?? null;
           const target = id ? { id, name: name || id, provider } : first;
-          const rooms = target ? await getWasherDevices(fetchLike, target).catch(() => []) : [];
+          const rooms = target ? await getWasherDevices(fetchLike, target) : [];
           sendJson(res, 200, { ok: true, groups, building: target, rooms });
         } catch {
           sendJson(res, 200, { ok: false, code: "WASHER_UNAVAILABLE" });

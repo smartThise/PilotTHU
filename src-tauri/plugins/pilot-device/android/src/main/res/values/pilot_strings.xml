@@ -1,0 +1,20 @@
+<resources>
+    <string name="pilot_preview">Preview · %1$s</string>
+    <string name="pilot_card">Campus Card</string>
+    <string name="pilot_ddl">Deadlines</string>
+    <string name="pilot_ifgo">For You · IFGO</string>
+    <string name="pilot_widget_open">Open PilotTHU</string>
+    <string name="pilot_connect_card">Connect Campus Card</string>
+    <string name="pilot_no_due">Nothing due</string>
+    <string name="pilot_due_body">Due within the next 48 hours</string>
+    <string name="pilot_test_channel">Test notifications</string>
+    <string name="pilot_test_body">Local notifications are ready.</string>
+    <string name="pilot_live">Live capsule</string>
+    <string name="pilot_in_progress">In progress</string>
+    <string name="pilot_upcoming">Starts soon</string>
+    <string name="pilot_due_soon">Due soon</string>
+    <plurals name="pilot_due_count">
+        <item quantity="one">%d upcoming deadline</item>
+        <item quantity="other">%d upcoming deadlines</item>
+    </plurals>
+</resources>

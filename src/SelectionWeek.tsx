@@ -14,18 +14,30 @@ export interface SelectionWeekItem {
 }
 interface WeekBlock { item: SelectionWeekItem; meeting: SelectionMeeting; column: number; columns: number; conflict: boolean }
 
-export function SelectionWeek({ items, onJump, renderActions }: {
+export function SelectionWeek({ items, onJump, renderActions, weekdaysOnly = false }: {
   items: SelectionWeekItem[];
+  weekdaysOnly?: boolean;
   onJump: (id: string) => void;
   renderActions?: (id: string) => ReactNode;
 }) {
   const locale = useUiLocale();
   const days = locale === "en-US" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  const dayCount = weekdaysOnly ? 5 : 7;
   const calendar = useMemo(() => {
-    const all = items.flatMap(item => item.meetings.map(meeting => ({ item, meeting })));
+    const all = items.flatMap(item => {
+      const cells = new Map<string, SelectionMeeting>();
+      for (const meeting of item.meetings) {
+        if (meeting.day > dayCount) continue;
+        const key = `${meeting.day}:${meeting.start}:${meeting.end}`;
+        const old = cells.get(key);
+        cells.set(key, old ? { ...old, weeks: old.weeks | meeting.weeks,
+          label: [...new Set([old.label, meeting.label].filter(Boolean))].join(" · ") } : meeting);
+      }
+      return [...cells.values()].map(meeting => ({ item, meeting }));
+    });
     const start = Math.min(480, ...all.map(entry => Math.floor(entry.meeting.start / 60) * 60));
     const end = Math.max(1320, ...all.map(entry => Math.ceil(entry.meeting.end / 60) * 60));
-    const columns: WeekBlock[][] = Array.from({ length: 7 }, (_, index) => {
+    const columns: WeekBlock[][] = Array.from({ length: dayCount }, (_, index) => {
       const day = all.filter(entry => entry.meeting.day === index + 1)
         .sort((a, b) => a.meeting.start - b.meeting.start || b.meeting.end - a.meeting.end);
       const result: WeekBlock[] = [];
@@ -52,7 +64,7 @@ export function SelectionWeek({ items, onJump, renderActions }: {
     });
     const conflicts = new Set(columns.flat().filter(block => block.conflict).map(block => block.item.id)).size;
     return { columns, start, end, conflicts };
-  }, [items]);
+  }, [items, dayCount]);
   const hours = Array.from({ length: (calendar.end - calendar.start) / 60 + 1 }, (_, index) => calendar.start + index * 60);
   const y = (minute: number) => `${100 * (minute - calendar.start) / (calendar.end - calendar.start)}%`;
   const unscheduled = items.filter(item => !item.meetings.length);
@@ -62,8 +74,8 @@ export function SelectionWeek({ items, onJump, renderActions }: {
         {calendar.conflicts ? ui("{count} 项时间冲突", { count: calendar.conflicts }) : ui("无时间冲突")}
       </div>
       <div className="xk-timeline-scroll" tabIndex={0} role="region" aria-label={ui("课表时间轴")}>
-        <div className="xk-timeline">
-          <div className="xk-timeline-head"><span /><div>{days.map(day => <span key={day}>{day}</span>)}</div></div>
+        <div className="xk-timeline" data-weekdays-only={weekdaysOnly}>
+          <div className="xk-timeline-head"><span /><div>{days.slice(0, dayCount).map(day => <span key={day}>{day}</span>)}</div></div>
           <div className="xk-timeline-body" style={{ height: (calendar.end - calendar.start) * 0.62 }}>
             {hours.map(hour => <div key={hour} className="xk-timeline-hour" style={{ top: y(hour) }}><span>{formatSelectionClock(hour)}</span></div>)}
             <div className="xk-timeline-columns">

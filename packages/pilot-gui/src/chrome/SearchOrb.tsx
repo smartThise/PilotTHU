@@ -1,6 +1,6 @@
 import { ui } from "../i18n.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { cx } from "../util.ts";
+import { cx, isImeKey } from "../util.ts";
 import { useIfgoFeed } from "./ifgoFeed.ts";
 import { DeadlineTime, type DeadlineLabel } from "./DeadlineTime.tsx";
 
@@ -25,12 +25,13 @@ export interface SearchOrbProps {
   status?: string | null;
   onPick: (id: string) => void;
   actionPanel?: ReactNode;
+  searchSummary?: ReactNode;
   actionBusy?: boolean;
   voice?: { phase: "idle" | "starting" | "listening" | "finishing"; begin: () => void; finish: (cancelled?: boolean) => void };
 }
 
 /** 底部搜索，上方显示 IF 建议或搜索结果。 */
-export function SearchOrb({ value, onChange, active, leaving, onActiveChange, suggestions, results, status, onPick, voice, actionPanel, actionBusy }: SearchOrbProps) {
+export function SearchOrb({ value, onChange, active, leaving, onActiveChange, suggestions, results, status, onPick, voice, actionPanel, searchSummary, actionBusy }: SearchOrbProps) {
   const typed = value.trim().length > 0;
   const panelVisible = active || leaving;
   const { visible, viewport, sentinel } = useIfgoFeed(suggestions, panelVisible && !typed);
@@ -43,37 +44,54 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
   const inputRef = useRef<HTMLInputElement>(null);
   const actionScroll = useRef<HTMLDivElement>(null);
   const hasActionPanel = Boolean(actionPanel);
-  const press = useRef<{ id: number; x: number; y: number; timer: number; started: boolean } | null>(null);
+  const endPress = useRef<((cancelled: boolean) => void) | null>(null);
+  const composing = useRef(false);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
 
-  const clearPress = (cancelled = false) => {
-    const current = press.current;
-    if (!current) return;
-    window.clearTimeout(current.timer);
-    press.current = null;
-    if (current.started) voice?.finish(cancelled);
-  };
-
-  useEffect(() => () => {
-    if (press.current) {
-      window.clearTimeout(press.current.timer);
-      if (press.current.started) voiceRef.current?.finish(true);
-    }
-    press.current = null;
-  }, []);
+  useEffect(() => () => endPress.current?.(true), []);
+  useEffect(() => {
+    if (actionBusy || !voice) endPress.current?.(true);
+  }, [actionBusy, voice]);
 
   const startPress = (e: PointerEvent<HTMLDivElement>) => {
-    if (!voice || voice.phase !== "idle" || e.button !== 0 || press.current || (e.target as Element).closest(".pt-orb-clear")) return;
-    const element = e.target as Element;
-    const current = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0, started: false };
-    press.current = current;
-    element.setPointerCapture(e.pointerId);
-    current.timer = window.setTimeout(() => {
-      current.started = true;
+    if (!voice || voice.phase !== "idle" || actionBusy || composing.current || !e.isPrimary ||
+        e.button !== 0 || endPress.current || (e.target as Element).closest(".pt-orb-clear")) return;
+    const box = e.currentTarget;
+    const { pointerId, clientX, clientY } = e;
+    const listeners = new AbortController();
+    const options = { capture: true, signal: listeners.signal };
+    let recording: typeof voice | undefined;
+    const finish = (cancelled: boolean) => {
+      window.clearTimeout(timer);
+      listeners.abort();
+      endPress.current = null;
+      if (box.hasPointerCapture(pointerId)) box.releasePointerCapture(pointerId);
+      recording?.finish(cancelled);
+    };
+    const timer = window.setTimeout(() => {
+      const currentVoice = voiceRef.current;
+      if (!currentVoice || currentVoice.phase !== "idle") { finish(true); return; }
+      try { box.setPointerCapture(pointerId); } catch { finish(true); return; }
+      recording = currentVoice;
       inputRef.current?.focus();
-      voice.begin();
+      recording.begin();
     }, 440);
+    endPress.current = finish;
+    window.addEventListener("pointerup", event => {
+      if (event.pointerId === pointerId) finish(false);
+    }, options);
+    window.addEventListener("pointercancel", event => {
+      if (event.pointerId === pointerId) finish(true);
+    }, options);
+    window.addEventListener("pointermove", event => {
+      if (event.pointerId === pointerId && !recording &&
+          Math.hypot(event.clientX - clientX, event.clientY - clientY) > 10) finish(true);
+    }, options);
+    window.addEventListener("blur", () => finish(true), { signal: listeners.signal });
+    box.addEventListener("lostpointercapture", event => {
+      if (event instanceof window.PointerEvent && event.target === box && event.pointerId === pointerId) finish(true);
+    }, options);
   };
 
   useEffect(() => {
@@ -97,7 +115,8 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
         if (!e.currentTarget.contains(e.relatedTarget) && (!actionPanel || e.relatedTarget !== null)) onActiveChange(false);
       }}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || actionBusy) return;
+        if (e.target === inputRef.current) endPress.current?.(true);
+        if (e.key !== "Escape" || actionBusy || composing.current || isImeKey(e.nativeEvent)) return;
         if (value) {
           onChange("");
           inputRef.current?.focus();
@@ -110,16 +129,18 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
       {panelVisible && (
         <div id={listId} className={cx("pt-intents", !typed && "pt-intents--if", leaving && "is-leaving")}
           inert={leaving || undefined} aria-hidden={leaving || undefined}
-          role={actionPanel ? "region" : "listbox"} aria-label={actionPanel ? "IFGO" : typed ? ui("搜索结果") : ui("IFGO 建议")}
+          role={actionPanel || searchSummary ? "region" : "listbox"} aria-label={actionPanel ? "IFGO" : typed ? ui("搜索结果") : ui("IFGO 建议")}
           onMouseDown={e => {
             if (!actionPanel || (e.target as Element).closest("button")) e.preventDefault();
           }}>
           <div className="pt-intents-head">
             <span className={typed && !actionPanel ? "pt-intents-title" : "pilot-ifgo-wordmark"}>{typed && !actionPanel ? ui("搜索结果") : "IFGO"}</span>
+            {typed && !actionPanel && searchSummary && <span className="pilot-ifgo-wordmark pt-intent-summary-wordmark">IFGO</span>}
             {typed && !actionPanel && status && <span key={status} className="pt-intents-status">{status}</span>}
           </div>
-          {actionPanel ? <div key="action" ref={actionScroll} className="pt-intents-scroll pt-intents-scroll--action">{actionPanel}</div> : <div key={typed ? "results" : "suggestions"} className={typed ? "pt-intents-scroll" : "pilot-ifgo-feed"}
+          {actionPanel ? <div key="action" ref={actionScroll} className="pt-intents-scroll pt-intents-scroll--action">{actionPanel}{searchSummary}</div> : <div key={typed ? "results" : "suggestions"} className={typed ? "pt-intents-scroll" : "pilot-ifgo-feed"}
             ref={typed ? undefined : viewport} data-short={!typed && list.length < 2 || undefined}>
+            {searchSummary}
             {list.length === 0 ? (
               <div className="pt-intents-empty">{typed ? ui("没有匹配项") : ui("暂无建议")}</div>
             ) : (
@@ -153,13 +174,9 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
         </div>
       )}
       <div className={cx("pt-orb-box", voice && voice.phase !== "idle" && "pt-orb-recording")}
-        role="search" onPointerDown={startPress} onPointerUp={() => clearPress()}
-        onPointerCancel={() => clearPress(true)} onLostPointerCapture={() => clearPress(true)}
-        onPointerMove={e => {
-          const current = press.current;
-          if (current && e.pointerId === current.id && !current.started && Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10) clearPress(true);
-        }}
-        onContextMenu={e => { if (press.current?.started) e.preventDefault(); }}>
+        role="search" onPointerDown={startPress}
+        onClick={e => { if (e.target === e.currentTarget) inputRef.current?.focus(); }}
+        onContextMenu={e => { if (endPress.current && voice?.phase !== "idle") e.preventDefault(); }}>
         <span className="pt-orb-icon" aria-hidden="true" onClick={() => inputRef.current?.focus()}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <circle cx="11" cy="11" r="7" />
@@ -180,11 +197,20 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
             value={value}
             readOnly={actionBusy}
             placeholder={voice?.phase === "listening" ? ui("正在听，松手结束…") : voice?.phase === "starting" ? ui("正在开启麦克风…") : ui("我想……")}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={e => {
+              voice?.finish(true);
+              onChange(e.target.value);
+            }}
             onFocus={() => onActiveChange(true)}
+            onBlur={() => { composing.current = false; }}
             onClick={() => { if (!active) onActiveChange(true); }}
+            onCompositionStart={() => {
+              composing.current = true;
+              endPress.current?.(true);
+            }}
+            onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={(e) => {
-              if (actionPanel || e.nativeEvent.isComposing) return;
+              if (actionPanel || composing.current || isImeKey(e.nativeEvent)) return;
               if (e.key === "ArrowDown" && list.length > 0) {
                 e.preventDefault();
                 setKeyboardCursor(true);

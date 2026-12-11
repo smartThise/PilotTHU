@@ -3,9 +3,9 @@ import type { EntityRef } from "@pilotthu/brain";
 import { ui } from "@pilotthu/gui";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PilotData } from "./pilotData.ts";
-import { isTauriRuntime, openMacPrivacySettings } from "./runtimeBridge.ts";
+import { canOpenDevicePermissionSettings, hasNativeLocation, locationFeedback, locationPermission, openDevicePermissionSettings, permissionFailure, readDeviceLocation, type DevicePermission } from "./devicePermissions.ts";
 import { buildCampusAgenda, calendarRef, campusDate, shiftCampusDate, type CampusAgendaData, type CampusEvent } from "./campusAgenda.ts";
 
 export type MapApp = "amap" | "qq" | "baidu" | "apple";
@@ -263,18 +263,23 @@ export interface TraceStop extends CampusEvent {
   place: { name: string; lat: number; lng: number } | null;
 }
 
-export function PilotTraceView({ data, sources, date, stopId, onOpenRef }: {
+export function PilotTraceView({ data, sources, date, stopId, permissionPlatform, onOpenRef }: {
   data: PilotData;
   sources: CampusAgendaData;
   date?: string;
   stopId?: string;
+  permissionPlatform: string;
   onOpenRef: (ref: EntityRef) => void;
 }) {
+  const nativeLocation = hasNativeLocation(permissionPlatform);
   const [scope, setScope] = useState<"today" | "tomorrow" | "week" | "exams" | "date">(date ? "date" : "today");
   const [mode, setMode] = useState<TravelMode>(() => getSavedTravelMode());
   const [mapApp, setMapApp] = useState<MapApp>(() => getSavedMapApp());
   const [origin, setOrigin] = useState<GeoOrigin | null>(() => getSavedOrigin());
   const [geoNote, setGeoNote] = useState<string>("");
+  const [geoStatus, setGeoStatus] = useState<DevicePermission>("prompt");
+  const [locating, setLocating] = useState(false);
+  const locationPending = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(stopId ?? null);
   const mapElRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -402,27 +407,50 @@ export function PilotTraceView({ data, sources, date, stopId, onOpenRef }: {
     }
   }, [visible, origin, selectedId]);
 
-  const locate = () => {
-    if (!("geolocation" in navigator)) {
-      setGeoNote("当前环境不支持定位接口");
-      return;
-    }
+  const locate = useCallback(async () => {
+    if (locationPending.current) return;
+    locationPending.current = true;
+    setLocating(true);
     setGeoNote("正在获取位置……");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const [lng, lat] = wgs84ToGcj02(pos.coords.longitude, pos.coords.latitude);
-        const next: GeoOrigin = { lng, lat, updatedAt: Date.now() };
-        setOrigin(next);
-        setSavedOrigin(next);
-        setGeoNote("已更新当前位置");
-      },
-      (err) => {
-        reportPilotError("trace.location", `LOCATION_${err.code}_FAILED`);
-        setGeoNote(err.code === 1 ? "定位权限未开启" : "暂时无法获取当前位置");
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 },
-    );
-  };
+    try {
+      const [latitude, longitude] = await readDeviceLocation(nativeLocation);
+      const [lng, lat] = wgs84ToGcj02(longitude, latitude);
+      const next: GeoOrigin = { lng, lat, updatedAt: Date.now() };
+      setOrigin(next);
+      setSavedOrigin(next);
+      setGeoStatus("granted");
+      setGeoNote("已更新当前位置");
+    } catch (error) {
+      const status = permissionFailure(error);
+      setGeoStatus(status);
+      setGeoNote(locationFeedback(status));
+      if (status === "unavailable") reportPilotError("trace.location", error);
+    } finally {
+      locationPending.current = false;
+      setLocating(false);
+    }
+  }, [nativeLocation]);
+
+  useEffect(() => {
+    if (nativeLocation) void locate();
+  }, [locate, nativeLocation]);
+
+  const showLocationSettings = canOpenDevicePermissionSettings(permissionPlatform) && (geoStatus === "denied" || geoStatus === "services-off");
+  useEffect(() => {
+    if (!showLocationSettings) return;
+    const onFocus = () => {
+      if (document.visibilityState !== "visible") return;
+      void locationPermission(true).then(status => {
+        if (status === "granted") void locate();
+      }).catch(() => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [locate, showLocationSettings]);
 
   const refLat = origin?.lat ?? CAMPUS_CENTER[0];
   const refLng = origin?.lng ?? CAMPUS_CENTER[1];
@@ -435,10 +463,10 @@ export function PilotTraceView({ data, sources, date, stopId, onOpenRef }: {
           <div className="pt-head-main">
             <h1 className="pt-head-title">寻迹</h1>
             <span className="pt-head-sub">{ui(geoNote || originLabel)}</span>
-            {geoNote === "定位权限未开启" && isTauriRuntime() && /Macintosh/.test(navigator.userAgent) &&
+            {showLocationSettings &&
               <button type="button" className="pilot-tool" onClick={() => {
-                void openMacPrivacySettings("LocationServices").catch(error => reportPilotError("trace.settings", error));
-              }}>{ui("打开系统权限")}</button>}
+                void openDevicePermissionSettings(permissionPlatform, "location").catch(error => reportPilotError("trace.settings", error));
+              }}>{ui("打开定位设置")}</button>}
           </div>
           <div className="pilot-trace-controls">
             <div className="pt-seg" role="tablist">
@@ -457,8 +485,8 @@ export function PilotTraceView({ data, sources, date, stopId, onOpenRef }: {
               ))}
             </div>
             <button type="button" className="pt-head-link" onClick={() => onOpenRef(calendarRef(scope === "date" ? date : scope === "tomorrow" ? tomorrowKey : todayKey))}>日历</button>
-            <button type="button" className="pt-head-link" onClick={locate}>
-              {origin ? "刷新定位" : "定位"}
+            <button type="button" className="pt-head-link" disabled={locating} onClick={() => void locate()}>
+              {ui(origin ? "刷新定位" : "定位")}
             </button>
           </div>
         </div>

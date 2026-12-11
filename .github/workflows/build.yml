@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -24,6 +27,8 @@ jobs:
       - run: pnpm test
 
   desktop:
+    permissions:
+      contents: write
     needs: verify
     strategy:
       fail-fast: false
@@ -55,8 +60,18 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile || pnpm install
       - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: PilotTHU ${{ github.ref_name }}
+          releaseDraft: false
+          prerelease: true
+          releaseBody: |
+            PilotTHU 预发行。选课同步 NextTHUxk 2.4.3，加入分档志愿页、逐档概率和教务回读确认。
+            桌面版需要 Node.js 22 或更新版本。移动端校园登录仍在适配。
+
 
   android:
     needs: verify
@@ -79,11 +94,11 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          sdkmanager "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile || pnpm install
-      - run: pnpm tauri:android:init -- --ci
-      - run: pnpm tauri:android:build -- --apk true
+      - run: pnpm tauri:android:init --ci
+      - run: pnpm tauri:android:build --apk --ci
 
   ios:
     needs: verify
@@ -101,5 +116,5 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - run: pnpm install --frozen-lockfile || pnpm install
-      - run: pnpm tauri:ios:init -- --ci
-      - run: pnpm tauri:ios:build -- --target aarch64-sim
+      - run: pnpm tauri:ios:init --ci
+      - run: pnpm tauri:ios:build --target aarch64-sim --no-sign

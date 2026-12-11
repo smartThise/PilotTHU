@@ -1,0 +1,219 @@
+package app.pilotthu.device
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import app.tauri.annotation.Command
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import org.json.JSONObject
+
+@TauriPlugin(permissions = [
+    Permission(alias = "notification", strings = [Manifest.permission.POST_NOTIFICATIONS]),
+    Permission(alias = "mic", strings = [Manifest.permission.RECORD_AUDIO]),
+    Permission(alias = "location", strings = [Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION])
+])
+class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
+    private val prefs = host.getSharedPreferences("pilot_permission_requests", 0)
+    private val main = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    @Volatile private var transcript = ""
+
+    private fun allowed(permission: String) = host.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    private fun status(invoke: Invoke, value: String) = invoke.resolve(JSObject().put("status", value))
+    private fun value(invoke: Invoke, result: Any) = invoke.resolve(JSObject().put("value", result))
+    private fun notificationStatus(): String {
+        if (PilotSurfaces.notificationsAllowed(host)) return "granted"
+        return if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS) &&
+            !prefs.getBoolean("notification", false)) "prompt" else "denied"
+    }
+    private fun locationAllowed() = allowed(Manifest.permission.ACCESS_COARSE_LOCATION) || allowed(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun locationStatus(manager: LocationManager): String = when {
+        Build.VERSION.SDK_INT >= 28 && !manager.isLocationEnabled -> "services-off"
+        Build.VERSION.SDK_INT < 28 && manager.getProviders(true).none { it != LocationManager.PASSIVE_PROVIDER } -> "services-off"
+        locationAllowed() -> "granted"
+        prefs.getBoolean("location", false) -> "denied"
+        else -> "prompt"
+    }
+    private fun request(invoke: Invoke, alias: String, callback: String) {
+        host.runOnUiThread {
+            prefs.edit().putBoolean(alias, true).apply()
+            runCatching { requestPermissionForAliases(arrayOf(alias), invoke, callback) }
+                .onFailure { invoke.reject("unavailable") }
+        }
+    }
+
+    @Command fun notificationPermission(invoke: Invoke) {
+        val current = notificationStatus()
+        val shouldRequest = JSONObject(invoke.getRawArgs()).optBoolean("request")
+        if (shouldRequest && current == "prompt") request(invoke, "notification", "afterNotification")
+        else status(invoke, current)
+    }
+    @PermissionCallback fun afterNotification(invoke: Invoke) {
+        // Android permits tapping outside the dialog. Keep first-request eligibility in that case.
+        if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS) &&
+            !host.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            prefs.edit().remove("notification").apply()
+        }
+        status(invoke, if (PilotSurfaces.notificationsAllowed(host)) "granted" else "denied")
+    }
+    @Command fun notificationTest(invoke: Invoke) {
+        value(invoke, PilotSurfaces.testNotification(host))
+    }
+
+    @Command fun locationStatus(invoke: Invoke) {
+        status(invoke, locationStatus(host.getSystemService(LocationManager::class.java)))
+    }
+    @Command fun locationRead(invoke: Invoke) {
+        val manager = host.getSystemService(LocationManager::class.java)
+        when (val current = locationStatus(manager)) {
+            "granted" -> host.runOnUiThread { locate(invoke, manager) }
+            "prompt" -> request(invoke, "location", "afterLocation")
+            else -> status(invoke, current)
+        }
+    }
+    @PermissionCallback fun afterLocation(invoke: Invoke) {
+        if (!locationAllowed()) { status(invoke, "denied"); return }
+        host.runOnUiThread { locate(invoke, host.getSystemService(LocationManager::class.java)) }
+    }
+    private fun locate(invoke: Invoke, manager: LocationManager) {
+        val preferred = if (allowed(Manifest.permission.ACCESS_FINE_LOCATION))
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            else listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+        val providers = preferred.filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+        var finished = false
+        lateinit var listener: LocationListener
+        val timeout = Runnable {
+            if (!finished) {
+                finished = true
+                manager.removeUpdates(listener)
+                status(invoke, "unavailable")
+            }
+        }
+        fun deliver(position: Location) {
+            if (finished) return
+            finished = true
+            main.removeCallbacks(timeout)
+            manager.removeUpdates(listener)
+            invoke.resolve(JSObject().put("status", "granted").put("position",
+                org.json.JSONArray().put(position.latitude).put(position.longitude)))
+        }
+        listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) { deliver(location) }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Suppress("DEPRECATION")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        }
+        val cached = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+            .filter { System.currentTimeMillis() - it.time in 0L..60_000L }.minByOrNull { it.accuracy }
+        if (cached != null) { deliver(cached); return }
+        val started = providers.map { runCatching { manager.requestLocationUpdates(it, 0L, 0f, listener, Looper.getMainLooper()) }.isSuccess }
+        if (started.none { it }) status(invoke, "unavailable") else main.postDelayed(timeout, 12_000L)
+    }
+
+    @Command fun openSettings(invoke: Invoke) {
+        val kind = JSONObject(invoke.getRawArgs()).optString("kind")
+        val intent = when {
+            kind == "capsule" && Build.VERSION.SDK_INT >= 36 -> Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
+            kind == "notification" || kind == "capsule" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
+            kind == "location" && locationStatus(host.getSystemService(LocationManager::class.java)) == "services-off" ->
+                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", host.packageName, null))
+        }
+        value(invoke, runCatching { host.startActivity(intent); true }.getOrDefault(false))
+    }
+
+    @Command fun speechSupported(invoke: Invoke) = value(invoke, SpeechRecognizer.isRecognitionAvailable(host))
+    @Command fun speechAuthorize(invoke: Invoke) {
+        val mic = Manifest.permission.RECORD_AUDIO
+        when {
+            allowed(mic) -> status(invoke, "granted")
+            prefs.getBoolean("mic", false) && !host.shouldShowRequestPermissionRationale(mic) -> status(invoke, "denied")
+            else -> request(invoke, "mic", "afterMicrophone")
+        }
+    }
+    @PermissionCallback fun afterMicrophone(invoke: Invoke) =
+        status(invoke, if (allowed(Manifest.permission.RECORD_AUDIO)) "newly-granted" else "denied")
+
+    @Command fun speechStart(invoke: Invoke) = host.runOnUiThread {
+        if (!allowed(Manifest.permission.RECORD_AUDIO)) { value(invoke, false); return@runOnUiThread }
+        transcript = ""
+        recognizer?.destroy()
+        recognizer = null
+        val result = runCatching {
+            val engine = SpeechRecognizer.createSpeechRecognizer(host)
+            recognizer = engine
+            fun receive(data: Bundle?) {
+                if (recognizer === engine) data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { transcript = it }
+            }
+            engine.setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) = receive(results)
+                override fun onPartialResults(results: Bundle?) = receive(results)
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            engine.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, JSONObject(invoke.getRawArgs()).optString("language", "zh-CN"))
+            })
+        }
+        value(invoke, result.isSuccess)
+    }
+    @Command fun speechPoll(invoke: Invoke) = value(invoke, transcript)
+    @Command fun speechStop(invoke: Invoke) = host.runOnUiThread {
+        val engine = recognizer
+        runCatching { engine?.stopListening() }
+        main.postDelayed({
+            if (recognizer === engine) { recognizer?.destroy(); recognizer = null }
+        }, 1_800L)
+        invoke.resolve()
+    }
+
+    @Command fun syncSurfaces(invoke: Invoke) {
+        PilotSurfaces.sync(host, JSONObject(invoke.getRawArgs()))
+        invoke.resolve()
+    }
+    override fun onNewIntent(intent: Intent) { PilotSurfaces.rememberTarget(host, intent) }
+
+    @Command fun takeTarget(invoke: Invoke) = host.runOnUiThread {
+        PilotSurfaces.rememberTarget(host, host.intent)
+        val target = PilotSurfaces.takeTarget(host)
+        invoke.resolve(JSObject().put("target", target ?: JSONObject.NULL))
+    }
+    @Command fun capsuleStatus(invoke: Invoke) {
+        val manager = host.getSystemService(NotificationManager::class.java)
+        status(invoke, when {
+            !PilotSurfaces.notificationsAllowed(host) -> "notifications-off"
+            Build.VERSION.SDK_INT >= 36 && manager.canPostPromotedNotifications() -> "promoted"
+            Build.VERSION.SDK_INT >= 36 -> "promotion-off"
+            else -> "standard"
+        })
+    }
+}

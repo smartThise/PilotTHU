@@ -1,40 +1,10 @@
-import { pilotFetch } from "./diagnostics.ts";
+import { fetchWasherData, WASHER_STATUS_LABELS as STATUS_CN, washerBuildingMatches, washerReportStale, washerTypeMatches,
+  type WasherBuilding as SavedWasherBuilding, type WasherGroup, type WasherRoom } from "./washerData.ts";
+export type { WasherBuilding as SavedWasherBuilding } from "./washerData.ts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WasherAmbientSummary } from "./ambientFeed.ts";
 
 export const WASHER_PREF_KEY = "pilotthu.life.washerBuilding";
-
-export interface SavedWasherBuilding {
-  id: string;
-  name: string;
-  provider?: string;
-}
-
-interface WasherGroup {
-  name: string;
-  buildings: SavedWasherBuilding[];
-}
-
-interface WasherDevice {
-  name?: string;
-  type?: string;
-  status?: string;
-  eta?: number;
-}
-
-interface WasherRoom {
-  floor?: string;
-  washers?: WasherDevice[];
-}
-
-const STATUS_CN: Record<string, string> = {
-  idle: "空闲",
-  working: "运行中",
-  standby: "待取衣",
-  error: "故障",
-  offline: "离线",
-  unknown: "未知",
-};
 
 export function readSavedWasherBuilding(): SavedWasherBuilding | null {
   try {
@@ -52,17 +22,19 @@ export function readSavedWasherBuilding(): SavedWasherBuilding | null {
 export function PilotWasherView({
   onSummary,
   refreshKey,
+  initialBuilding,
 }: {
   onSummary: (summary: WasherAmbientSummary) => void;
   refreshKey?: number;
+  initialBuilding?: SavedWasherBuilding;
 }) {
-  const [saved, setSaved] = useState<SavedWasherBuilding | null>(readSavedWasherBuilding);
+  const [saved, setSaved] = useState<SavedWasherBuilding | null>(() => initialBuilding ?? readSavedWasherBuilding());
   const [groups, setGroups] = useState<WasherGroup[]>([]);
   const [building, setBuilding] = useState<SavedWasherBuilding | null>(saved);
   const [rooms, setRooms] = useState<WasherRoom[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(() => !readSavedWasherBuilding());
+  const [pickerOpen, setPickerOpen] = useState(() => !initialBuilding && !readSavedWasherBuilding());
   const [groupFilter, setGroupFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [onlyIdle, setOnlyIdle] = useState(false);
@@ -72,34 +44,18 @@ export function PilotWasherView({
       setLoading(true);
       setErr(null);
       try {
-        const sp = new URLSearchParams();
-        if (target?.id) {
-          sp.set("id", target.id);
-          if (target.name) sp.set("name", target.name);
-          if (target.provider) sp.set("provider", target.provider);
-        }
-        const qs = sp.toString() ? `?${sp.toString()}` : "";
-        const res = await pilotFetch(`/__pilot/washer${qs}`, { headers: { Accept: "application/json" } });
-        const payload = (await res.json()) as {
-          ok?: boolean;
-          groups?: WasherGroup[];
-          building?: SavedWasherBuilding | null;
-          rooms?: WasherRoom[];
-        };
-        if (!payload.ok) {
-          setErr("暂未连上洗衣机公开数据源，请稍后重试");
-          return;
-        }
+        const payload = await fetchWasherData(target);
         if (Array.isArray(payload.groups)) setGroups(payload.groups);
         const cur = payload.building ?? target;
         const nextRooms = Array.isArray(payload.rooms) ? payload.rooms : [];
         setBuilding(cur);
         setRooms(nextRooms);
-        if (cur?.name && target?.id) {
+        if (cur?.name && target?.id === readSavedWasherBuilding()?.id) {
           let idle = 0;
           let total = 0;
           for (const rm of nextRooms) {
             for (const w of rm.washers ?? []) {
+              if (!washerTypeMatches(w, "washer") || washerReportStale(w.updateTime) || !["idle", "working"].includes(w.status ?? "")) continue;
               total++;
               if (w.status === "idle") idle++;
             }
@@ -108,6 +64,7 @@ export function PilotWasherView({
         }
       } catch {
         setErr("读取洗衣机状态失败");
+        setRooms([]);
       } finally {
         setLoading(false);
       }
@@ -133,11 +90,12 @@ export function PilotWasherView({
 
   const filteredGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const matchedLocations = new Set(q ? washerBuildingMatches(groups, q) : []);
     return groups
       .filter((g) => groupFilter === "all" || g.name === groupFilter)
       .map((g) => ({
         name: g.name,
-        buildings: (g.buildings ?? []).filter((b) => !q || `${b.name} ${g.name}`.toLowerCase().includes(q)),
+        buildings: g.buildings.filter(b => !q || matchedLocations.has(b) || `${b.name} ${g.name}`.toLowerCase().includes(q)),
       }))
       .filter((g) => g.buildings.length > 0);
   }, [groups, groupFilter, query]);
@@ -149,8 +107,8 @@ export function PilotWasherView({
     for (const rm of rooms) {
       for (const w of rm.washers ?? []) {
         total++;
-        if (w.status === "idle") idle++;
-        else if (w.status === "working") working++;
+        if (w.status === "idle" && !washerReportStale(w.updateTime)) idle++;
+        else if (w.status === "working" && !washerReportStale(w.updateTime)) working++;
       }
     }
     return { idle, working, total };
@@ -162,7 +120,7 @@ export function PilotWasherView({
     for (const rm of rooms) {
       for (const w of rm.washers ?? []) {
         idx++;
-        const st = w.status ?? "unknown";
+        const st = washerReportStale(w.updateTime) ? "unknown" : w.status ?? "unknown";
         if (onlyIdle && st !== "idle") continue;
         out.push({
           id: `${rm.floor ?? ""}:${w.name ?? idx}`,

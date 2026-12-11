@@ -34,8 +34,10 @@ export async function openCampusExternal(url: string) {
   await tauriInvoke("plugin:opener|open_url", { url });
 }
 
-export function openMacPrivacySettings(permission: "Microphone" | "SpeechRecognition" | "LocationServices") {
-  return openCampusExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${permission}`);
+export function openMacPrivacySettings(permission: "Microphone" | "SpeechRecognition" | "LocationServices" | "Notifications") {
+  return openCampusExternal(permission === "Notifications"
+    ? "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+    : `x-apple.systempreferences:com.apple.preference.security?Privacy_${permission}`);
 }
 
 export async function pilotServiceWeb(service: "cloud" | "yuketang", action: "open" | "read" | "close") {
@@ -44,7 +46,7 @@ export async function pilotServiceWeb(service: "cloud" | "yuketang", action: "op
 
 export async function getPlatformInfo(): Promise<PilotPlatformInfo> {
   if (!isTauriRuntime()) {
-    return { os: "web", arch: "unknown", backendMode: "sidecar", version: "0.1.0" };
+    return { os: "web", arch: "unknown", backendMode: "sidecar", version: "0.0.1" };
   }
   try {
     return await tauriInvoke<PilotPlatformInfo>("pilot_platform_info");
@@ -55,7 +57,7 @@ export async function getPlatformInfo(): Promise<PilotPlatformInfo> {
         : /Macintosh/i.test(navigator.userAgent) ? "macos" : "desktop",
       arch: "unknown",
       backendMode: mobile ? "native-mobile" : "sidecar",
-      version: "0.1.0",
+      version: "0.0.1",
     };
   }
 }

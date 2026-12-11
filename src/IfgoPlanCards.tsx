@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { campusDate } from "./campusAgenda.ts";
 import { campusCall } from "./CampusControls.tsx";
 import { CLASSROOM_FREE, CLASSROOM_STATUS } from "./classroomAvailability.ts";
-import { ifgoToolLabel, runIfgoPlan, type IfgoCard, type IfgoPlan, type IfgoRead, type IfgoResult, type TimeSlot } from "./ifgoPlan.ts";
+import type { KnowledgeLookup } from "./ifgoKnowledgeLookup.ts";
+import { ifgoToolLabel, isPublicIfgoTool, runIfgoPlan, type IfgoCard, type IfgoPlan, type IfgoRead, type IfgoResult, type TimeSlot } from "./ifgoPlan.ts";
+import { readSavedWasherBuilding } from "./washerView.tsx";
 import { libraryDateLabel, type LibraryBooking } from "./libraryAreas.ts";
 import type { PilotData } from "./pilotData.ts";
 
@@ -24,7 +26,7 @@ function timeLabel(slot: TimeSlot) {
 function ResultCard({ card, render, open }: {
   card: IfgoCard; render: (card: IfgoCard) => ReactNode; open: (slot: TimeSlot) => void;
 }) {
-  if (card.kind === "action" || card.kind === "everyday") return render(card);
+  if (card.kind === "action" || card.kind === "everyday" || card.kind === "knowledge" || card.kind === "washers") return render(card);
   return <div className="ifgo-action pilot-reservations">
     {card.kind === "classrooms" ? <>
       <h2>{card.room || ui("空教室查询")}</h2>
@@ -52,8 +54,9 @@ function ResultCard({ card, render, open }: {
   </div>;
 }
 
-export function IfgoPlanCards({ plan, query, data, connected, open, onLogin, render }: {
+export function IfgoPlanCards({ plan, query, data, connected, lookupKnowledge, open, onLogin, render }: {
   plan: IfgoPlan; query: string; data: PilotData; connected: boolean;
+  lookupKnowledge: KnowledgeLookup;
   open: (slot: TimeSlot) => void; onLogin: () => void; render: (card: IfgoCard, id: string, onBooked: (booking: LibraryBooking) => void) => ReactNode;
 }) {
   const [revision, setRevision] = useState(0);
@@ -62,10 +65,15 @@ export function IfgoPlanCards({ plan, query, data, connected, open, onLogin, ren
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
-    if (!connected) return;
+    const publicSteps = plan.steps.filter(step => isPublicIfgoTool(step.tool));
+    if (!connected && !publicSteps.length) return;
+    const executable = connected ? plan : {
+      ...plan, steps: publicSteps, show: plan.show.filter(id => publicSteps.some(step => step.id === id)),
+    };
     const controller = new AbortController();
-    void runIfgoPlan(plan, {
-      query, data: dataRef.current, today: campusDate(), now: Date.now(), signal: controller.signal, read, bookings,
+    void runIfgoPlan(executable, {
+      query, data: dataRef.current, today: campusDate(), now: Date.now(), signal: controller.signal, read, bookings, lookupKnowledge,
+      washerBuilding: readSavedWasherBuilding(),
     }, (id, result) => setResults(current => {
       const old = current[id];
       if (old?.status === "ready" && (old.card.kind === "action" ||
@@ -73,12 +81,13 @@ export function IfgoPlanCards({ plan, query, data, connected, open, onLogin, ren
       return { ...current, [id]: result };
     }));
     return () => controller.abort();
-  }, [connected, plan, query, revision, bookings]);
-  if (!connected) return <div className="ifgo-action pilot-reservations">
+  }, [connected, plan, query, revision, bookings, lookupKnowledge]);
+  const login = <div className="ifgo-action pilot-reservations">
     <p className="ifgo-action-note">{ui("登录后继续")}</p>
     <button type="button" className="pilot-tool" onClick={onLogin}>{ui("登录")}</button>
   </div>;
   return <div className="ifgo-plan-results">{plan.show.map(id => {
+    if (!connected && !isPublicIfgoTool(plan.steps.find(step => step.id === id)?.tool)) return null;
     const result = results[id];
     if (!result) return <p className="ifgo-action-note ifgo-action" key={id} role="status">
       {ui(ifgoToolLabel(plan.steps.find(step => step.id === id)!.tool))} · {ui("正在读取…")}
@@ -96,5 +105,6 @@ export function IfgoPlanCards({ plan, query, data, connected, open, onLogin, ren
         setRevision(value => value + 1);
       }}>{ui("重试")}</button>
     </div>;
-  })}{plan.needs.map((message, index) => <p className="ifgo-action ifgo-action-note" key={index} role="status">{message}</p>)}</div>;
+  })}{!connected && plan.steps.some(step => !isPublicIfgoTool(step.tool)) && login}
+    {plan.needs.map((message, index) => <p className="ifgo-action ifgo-action-note" key={index} role="status">{message}</p>)}</div>;
 }

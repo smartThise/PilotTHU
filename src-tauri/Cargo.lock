@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "pilotthu"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2633,8 +2633,10 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tauri-plugin-pilot-device",
  "tokio",
  "url",
+ "windows",
 ]
 
 [[package]]
@@ -3883,6 +3885,16 @@ dependencies = [
  "url",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-pilot-device"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

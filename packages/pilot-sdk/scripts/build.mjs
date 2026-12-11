@@ -101,6 +101,84 @@ const registrarTiming = (s: ZhjwxkSession) => s.catalogLanguage === "en-US" ? en
       return { contents, loader: "ts" };
     });
 
+    b.onLoad({ filter: /packages\/sdk\/src\/node\/madmodel\.ts$/ }, async (args) => {
+      let contents = await readFile(args.path, "utf8");
+      contents = replaceExact(contents, "let inflight: Promise<CachedToken> | null = null;", `let inflight: { epoch: number; user: string; promise: Promise<CachedToken> } | null = null;
+  let credentialAttempt: { epoch: number; at: number } | undefined;`, "madmodel-renewal-state");
+      contents = replaceExact(contents, "cachedToken.expiresAt - Date.now() <= RENEW_MARGIN_MS", "cachedToken.expiresAt <= Date.now()", "madmodel-retain-valid-token");
+      contents = replaceExact(contents, `  async function ensureToken(force = false, signal?: AbortSignal): Promise<CachedToken> {
+    if (!force) {
+      const hit = activeToken();
+      if (hit) return hit;
+    }
+    if (!runtime.status().authenticated || !runtime.session.username) {
+      throw makeErr('SCHOOL_SESSION_REQUIRED', 'OneTHU 校园会话未登录');
+    }
+    if (inflight) return inflight;
+    const expectedEpoch = runtime.epoch();
+    const expectedUser = runtime.session.username;
+    inflight = (async () => {`, `  async function ensureToken(force = false, callerSignal?: AbortSignal): Promise<CachedToken> {
+    callerSignal?.throwIfAborted();
+    const hit = force ? null : activeToken();
+    if (hit && hit.expiresAt - Date.now() > RENEW_MARGIN_MS) return hit;
+    const expectedEpoch = runtime.epoch();
+    const expectedUser = runtime.session.username;
+    if (!runtime.status().authenticated || !expectedUser) {
+      throw makeErr('SCHOOL_SESSION_REQUIRED', 'OneTHU 校园会话未登录');
+    }
+    if (inflight?.epoch !== expectedEpoch || inflight.user !== expectedUser) {
+      // One cancelled search must not abort renewal for the next search.
+      const promise = renewToken(expectedEpoch, expectedUser, AbortSignal.timeout(16_000));
+      const renewal = { epoch: expectedEpoch, user: expectedUser, promise };
+      inflight = renewal;
+      void promise.finally(() => { if (inflight === renewal) inflight = null; }).catch(() => undefined);
+    }
+    try {
+      const token = await inflight.promise;
+      callerSignal?.throwIfAborted();
+      return token;
+    } catch (error) {
+      callerSignal?.throwIfAborted();
+      const fallback = hit && activeToken() === hit ? hit : null;
+      if (fallback) return fallback;
+      throw error;
+    }
+  }
+
+  async function renewToken(expectedEpoch: number, expectedUser: string, signal: AbortSignal): Promise<CachedToken> {`, "madmodel-share-renewal");
+      contents = replaceExact(contents, `      runtime.assertCurrent(expectedEpoch);
+      if (runtime.session.username !== expectedUser) {`, `      runtime.assertCurrent(expectedEpoch);
+      if (runtime.session.username !== expectedUser || !runtime.status().authenticated) {
+        throw makeErr('AUTH_SESSION_CHANGED', '校园账号会话已切换');
+      }
+      if (!exchanged && !signal.aborted && runtime.info.hasIdCredentials() &&
+          !(credentialAttempt?.epoch === expectedEpoch && Date.now() - credentialAttempt.at < 60_000)) {
+        credentialAttempt = { epoch: expectedEpoch, at: Date.now() };
+        stage = 'sso-renew';
+        const capture = { ticket: null as string | null };
+        await runtime.info.ensureDirectIdLogin(SSO_FORM, { consumeDirect: async (raw: string) => {
+          signal.throwIfAborted();
+          runtime.assertCurrent(expectedEpoch);
+          const callback = new URL(webvpnDecodeUrl(raw) || raw, SSO_FORM);
+          if (callback.origin !== SITE || callback.pathname !== '/authLogin' ||
+              callback.username || callback.password || callback.hash) return false;
+          capture.ticket = callback.searchParams.get('ticket');
+          return Boolean(capture.ticket);
+        } }).catch(() => false);
+        signal.throwIfAborted();
+        runtime.assertCurrent(expectedEpoch);
+        if (capture.ticket) exchanged = await exchangeTicket(capture.ticket, signal);
+      }
+      runtime.assertCurrent(expectedEpoch);
+      if (runtime.session.username !== expectedUser || !runtime.status().authenticated) {`, "madmodel-restore-id-session");
+      contents = replaceExact(contents, `    })().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }`, "  }", "madmodel-renewal-return");
+      return { contents, loader: "ts" };
+    });
+
     // 2. Wire reloginHook + credentialProvider + session persist into NodeSession.ensureLearnReady.
     b.onLoad({ filter: /packages\/sdk\/src\/node\/session\.ts$/ }, async (args) => {
       let contents = await readFile(args.path, "utf8");
@@ -176,6 +254,31 @@ const registrarTiming = (s: ZhjwxkSession) => s.catalogLanguage === "en-US" ? en
 
     b.onLoad({ filter: /packages\/core\/src\/info\/client\.ts$/ }, async (args) => {
       let contents = await readFile(args.path, "utf8");
+      // Reuse an authenticated registrar session before attempting portal roaming.
+      contents = replaceExact(contents,
+        "async getSchedule(startDate: string, endDate: string): Promise<ScheduleEntry[]> {\n    return this.#withRenew(async () => {\n      await this.#ensureZhjw();",
+        "async getSchedule(startDate: string, endDate: string): Promise<ScheduleEntry[]> {\n    const read = async (): Promise<ScheduleEntry[]> => {",
+        "schedule-reuse-registrar-session");
+      contents = replaceExact(contents,
+        "      if (entries.length > 0) return entries;\n      // 夏季学期兜底",
+        `      return entries;
+    };
+    let entries: ScheduleEntry[];
+    try {
+      entries = await read();
+    } catch (error) {
+      if (!(error instanceof AuthRequiredError)) throw error;
+      entries = await this.#withRenew(async () => {
+        this.#zhjwRoamed = false;
+        await this.#ensureZhjw();
+        return read();
+      });
+    }
+    if (entries.length > 0) return entries;
+    // 夏季学期兜底`, "schedule-roam-on-auth-error");
+      contents = replaceExact(contents,
+        "      return this.#crScheduleFallback(startDate, endDate);\n    });",
+        "    return this.#crScheduleFallback(startDate, endDate);", "schedule-keep-summer-fallback");
       contents = replaceExact(contents,
         "options: { consumeServiceTicket?: boolean } = {}",
         "options: { consumeServiceTicket?: boolean; consumeDirect?: (url: string) => Promise<boolean> } = {}",
@@ -315,7 +418,7 @@ const result = await build({
   logLevel: "warning",
 });
 
-for (const expected of ["learn-timeout-classify", "session-ensure-learn-roam", "session-revalidate-university", "session-revalidate-export", "session-renew-campus-card", "card-session-retry-policy", "card-session-retry-guard", "card-recharge-no-write-retry", "sdk-list-brand", "sdk-expose-core-handles", "venue-silent-sso", "venue-direct-id-option", "venue-direct-id-callback", "venue-direct-check-single-option", "venue-direct-check-single-callback", "venue-site-filters", "campus-services-and-venue-facets", "venue-session-exchange", "venue-session-renewal", "venue-no-write-retry", "selection-volunteer-course", "selection-volunteer-export", "selection-english-origin", "selection-english-retry", "selection-english-session"]) {
+for (const expected of ["madmodel-renewal-state", "madmodel-retain-valid-token", "madmodel-share-renewal", "madmodel-restore-id-session", "madmodel-renewal-return", "schedule-reuse-registrar-session", "schedule-roam-on-auth-error", "schedule-keep-summer-fallback", "learn-timeout-classify", "session-ensure-learn-roam", "session-revalidate-university", "session-revalidate-export", "session-renew-campus-card", "card-session-retry-policy", "card-session-retry-guard", "card-recharge-no-write-retry", "sdk-list-brand", "sdk-expose-core-handles", "venue-silent-sso", "venue-direct-id-option", "venue-direct-id-callback", "venue-direct-check-single-option", "venue-direct-check-single-callback", "venue-site-filters", "campus-services-and-venue-facets", "venue-session-exchange", "venue-session-renewal", "venue-no-write-retry", "selection-volunteer-course", "selection-volunteer-export", "selection-english-origin", "selection-english-retry", "selection-english-session"]) {
   if (!applied.has(expected)) {
     throw new Error(`[@pilotthu/sdk build] patch "${expected}" did not execute`);
   }

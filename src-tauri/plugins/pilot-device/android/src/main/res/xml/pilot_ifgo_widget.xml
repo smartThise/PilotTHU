@@ -1,0 +1,11 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/pilot_ifgo"
+    android:initialLayout="@layout/pilot_widget"
+    android:previewLayout="@layout/pilot_widget"
+    android:minWidth="104dp"
+    android:minHeight="68dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"/>

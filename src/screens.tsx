@@ -1,6 +1,6 @@
 import { ui } from "@pilotthu/gui";
 import type { AtomManifest, EntityRef } from "@pilotthu/brain";
-import { DeadlineTime, FlowCanvas, useIfgoFeed, type AtomHost, type OrbItem } from "@pilotthu/gui";
+import { DeadlineTime, FlowCanvas, isImeKey, useIfgoFeed, type AtomHost, type OrbItem } from "@pilotthu/gui";
 import { setUiLocale, UI_LOCALES, useUiLocale, type UiLocale } from "@pilotthu/gui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import markSvgRaw from "./pilotthu-mark.svg?raw";
@@ -10,11 +10,14 @@ import { CommandAccessPanel } from "./commandAccess.tsx";
 import type { DaemonOperation } from "./opRunner.tsx";
 import { ThirdPartyAuthPanel } from "./integrationsPanel.tsx";
 import type { PilotPlatformInfo } from "./runtimeBridge.ts";
+import { invoke } from "@tauri-apps/api/core";
+import { canOpenDevicePermissionSettings, devicePlatform, hasNativeLocation, hasNativeNotifications,
+  locationFeedback, locationPermission, notificationPermission, openDevicePermissionSettings, permissionFailure, readDeviceLocation, sendTestNotification,
+  type DevicePermission } from "./devicePermissions.ts";
 import type { SessionSnapshot } from "./session.tsx";
 import { STARTUP_PAGES, type StartupPage } from "./startup.ts";
 import {
   getSavedMapApp,
-  getSavedOrigin,
   getSavedTravelMode,
   MAP_APPS,
   setSavedMapApp,
@@ -323,7 +326,7 @@ export function IfgoFog({ label, heading, leaving, inactive = false, onClose, ch
   return (
     <div className={["pilot-ifgo", leaving && "is-leaving", className].filter(Boolean).join(" ")} role="dialog" aria-modal={hidden ? undefined : true}
       aria-label={label} aria-hidden={hidden || undefined} inert={hidden || undefined} ref={panel} tabIndex={-1}
-      onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) onClose?.(); }}>
+      onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !isImeKey(event.nativeEvent)) onClose?.(); }}>
       {dismissOnBackdrop && onClose
         ? <button type="button" className="pilot-ifgo-mist pilot-fog-watermark" aria-label={ui("关闭")} onClick={onClose} />
         : <div className="pilot-ifgo-mist pilot-fog-watermark" aria-hidden="true" />}
@@ -385,6 +388,7 @@ export interface DiscoveredModelServer {
 
 export interface SettingsProps {
   leaving?: boolean;
+  platformInfo?: PilotPlatformInfo | null;
   user: string | null;
   accountNote?: string | null;
   hasCredentials?: boolean;
@@ -398,6 +402,8 @@ export interface SettingsProps {
   cacheCount: number;
   voiceEnabled: boolean;
   voiceSupported: boolean;
+  capsuleEnabled: boolean;
+  onCapsuleChange: (enabled: boolean) => void;
   learningSync: LearningSyncControls;
   commands: DaemonOperation[];
   refreshCommandTrace: () => void;
@@ -422,18 +428,29 @@ const THEME_LABEL: Record<ThemePref, string> = {
   dark: "深色",
 };
 
-function permLabel(state: string): string {
-  if (state === "granted") return "已允许";
-  if (state === "denied") return "已拒绝";
-  if (state === "prompt" || state === "default") return "未授权";
-  return "不支持";
+function permLabel(state: DevicePermission): string {
+  if (state === "granted") return ui("已允许");
+  if (state === "denied") return ui("已拒绝");
+  if (state === "restricted") return ui("受系统限制");
+  if (state === "services-off") return ui("系统定位服务未开启");
+  if (state === "prompt") return ui("未授权");
+  return ui(state === "unavailable" ? "暂时无法读取" : "不支持");
 }
 
 export function SettingsDrawer(p: SettingsProps) {
   const locale = useUiLocale();
   const diagnostics = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot);
-  const [notifyPerm, setNotifyPerm] = useState<string>(() => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
-  const [geoPerm, setGeoPerm] = useState<string>(() => ("geolocation" in navigator ? (getSavedOrigin() ? "granted" : "prompt") : "unsupported"));
+  const platform = devicePlatform(p.platformInfo);
+  const nativeLocation = hasNativeLocation(platform);
+  const nativeNotifications = hasNativeNotifications(platform);
+  const deviceSettings = canOpenDevicePermissionSettings(platform);
+  const [capsuleStatus, setCapsuleStatus] = useState<string>();
+  const [notifyPerm, setNotifyPerm] = useState<DevicePermission>("prompt");
+  const [geoPerm, setGeoPerm] = useState<DevicePermission>("prompt");
+  const [notifyBusy, setNotifyBusy] = useState(false);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const notifyInSettings = deviceSettings && notifyPerm === "denied";
+  const geoInSettings = deviceSettings && (geoPerm === "denied" || geoPerm === "services-off");
   const [storageText, setStorageText] = useState<string>(`缓存 ${p.cacheCount} 项`);
   const [mapApp, setMapApp] = useState<MapApp>(() => getSavedMapApp());
   const [travelMode, setTravelMode] = useState<TravelMode>(() => getSavedTravelMode());
@@ -441,14 +458,34 @@ export function SettingsDrawer(p: SettingsProps) {
 
   useEffect(() => {
     let alive = true;
-    if (navigator.permissions?.query) {
-      void navigator.permissions
-        .query({ name: "geolocation" })
-        .then((res) => {
-          if (alive) setGeoPerm(res.state);
-        })
-        .catch(() => undefined);
-    }
+    if (p.leaving || platform === "pending") return;
+    const refreshPermissionStatus = () => {
+      if (document.visibilityState !== "visible") return;
+      if (platform === "android") void invoke<string>("pilot_android_capsule_status").then(
+        status => { if (alive) setCapsuleStatus(status); },
+        () => { if (alive) setCapsuleStatus(undefined); },
+      );
+      if (!notifyBusy) void notificationPermission(nativeNotifications).then(
+        status => { if (alive) setNotifyPerm(status); },
+        () => { if (alive) setNotifyPerm("unavailable"); },
+      );
+      if (!geoBusy) void locationPermission(nativeLocation).then(
+        status => { if (alive) setGeoPerm(status); },
+        () => { if (alive) setGeoPerm("unavailable"); },
+      );
+    };
+    refreshPermissionStatus();
+    window.addEventListener("focus", refreshPermissionStatus);
+    document.addEventListener("visibilitychange", refreshPermissionStatus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refreshPermissionStatus);
+      document.removeEventListener("visibilitychange", refreshPermissionStatus);
+    };
+  }, [platform, nativeLocation, nativeNotifications, notifyBusy, geoBusy, p.leaving]);
+
+  useEffect(() => {
+    let alive = true;
     if (navigator.storage?.estimate) {
       void navigator.storage
         .estimate()
@@ -466,44 +503,67 @@ export function SettingsDrawer(p: SettingsProps) {
   }, [p.cacheCount]);
 
   const requestNotify = async () => {
-    if (typeof Notification === "undefined") {
-      setStatusMsg("当前环境不支持系统通知");
-      return;
-    }
+    if (notifyBusy) return;
+    setNotifyBusy(true);
     try {
-      if (Notification.permission === "granted") {
-        new Notification("PilotTHU 通知已就绪", { body: "本地通知权限工作正常。" });
-        setStatusMsg("已发送测试通知");
+      if (notifyInSettings) {
+        await openDevicePermissionSettings(platform, "notification");
         return;
       }
-      const res = await Notification.requestPermission();
-      setNotifyPerm(res);
-      setStatusMsg(res === "granted" ? "已允许通知" : "通知未开启，可在系统设置中修改");
+      const status = await notificationPermission(nativeNotifications, true);
+      setNotifyPerm(status);
+      if (status === "granted") {
+        setStatusMsg(await sendTestNotification(nativeNotifications) ? "已发送测试通知" : "暂时无法发送测试通知");
+      } else if (status === "prompt") {
+        setStatusMsg("通知授权尚未完成");
+      } else {
+        setStatusMsg(status === "denied" ? "通知权限未开启" : "暂时无法发送测试通知");
+      }
     } catch (error) {
       reportPilotError("settings.notification", error);
+      setStatusMsg("暂时无法发送测试通知");
+    } finally {
+      setNotifyBusy(false);
     }
   };
 
-  const requestGeo = () => {
-    if (!("geolocation" in navigator)) {
-      setStatusMsg("当前环境不支持定位接口");
-      return;
+  const toggleCapsule = async (enabled: boolean) => {
+    if (!enabled) { p.onCapsuleChange(false); return; }
+    setNotifyBusy(true);
+    try {
+      if (notifyInSettings) { await openDevicePermissionSettings(platform, "notification"); return; }
+      const status = await notificationPermission(true, true);
+      setNotifyPerm(status);
+      if (status === "granted") p.onCapsuleChange(true);
+      else setStatusMsg(status === "prompt" ? "通知授权尚未完成" : "通知权限未开启");
+    } catch (error) {
+      reportPilotError("settings.capsule", error);
+    } finally {
+      setNotifyBusy(false);
     }
-    setStatusMsg("正在请求定位……");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const [lng, lat] = wgs84ToGcj02(pos.coords.longitude, pos.coords.latitude);
-        setSavedOrigin({ lng, lat, updatedAt: Date.now() });
-        setGeoPerm("granted");
-        setStatusMsg("定位已允许并缓存坐标供寻迹使用");
-      },
-      (err) => {
-        if (err.code === 1) setGeoPerm("denied");
-        reportPilotError("settings.location", `LOCATION_${err.code}_FAILED`);
-        setStatusMsg(null);
-      },
-      { enableHighAccuracy: false, timeout: 8000 },
-    );
+  };
+
+  const requestGeo = async () => {
+    if (geoBusy) return;
+    setGeoBusy(true);
+    try {
+      if (geoInSettings) {
+        await openDevicePermissionSettings(platform, "location");
+        return;
+      }
+      const [latitude, longitude] = await readDeviceLocation(nativeLocation);
+      const [lng, lat] = wgs84ToGcj02(longitude, latitude);
+      setSavedOrigin({ lng, lat, updatedAt: Date.now() });
+      setGeoPerm("granted");
+      setStatusMsg("已更新当前位置");
+    } catch (error) {
+      const status = permissionFailure(error);
+      setGeoPerm(status);
+      setStatusMsg(locationFeedback(status));
+      if (status === "unavailable") reportPilotError("settings.location", error);
+    } finally {
+      setGeoBusy(false);
+    }
   };
 
   const jump = (id: string, label: string) => {
@@ -514,7 +574,7 @@ export function SettingsDrawer(p: SettingsProps) {
   useEffect(() => {
     if (p.leaving) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) p.onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && !isImeKey(event)) p.onClose();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
@@ -598,12 +658,30 @@ export function SettingsDrawer(p: SettingsProps) {
           <h2>{ui("通知与寻迹")}</h2>
           <div className="pilot-pref-row">
             <div><strong>{ui("通知")}</strong><small>{permLabel(notifyPerm)}</small></div>
-            <button type="button" className="pilot-tool" onClick={requestNotify}>{notifyPerm === "granted" ? ui("发送测试通知") : ui("通知权限")}</button>
+            <button type="button" className="pilot-tool" disabled={notifyBusy || notifyPerm === "unsupported"}
+              onClick={() => void requestNotify()}>{ui(notifyBusy ? "正在处理…" : notifyInSettings ? "打开通知设置" : "发送测试通知")}</button>
           </div>
+          {platform === "android" && <div className="pilot-pref-row">
+            <div>
+              <strong>{ui("灵动胶囊")}</strong>
+              <small>{ui(capsuleStatus === "promotion-off" || capsuleStatus === "standard"
+                ? "将在通知栏显示课程和作业倒计时" : "显示课程和作业倒计时")}</small>
+            </div>
+            <div className="pilot-pref-actions">
+              {p.capsuleEnabled && capsuleStatus === "promotion-off" && <button type="button" className="pilot-tool"
+                onClick={() => void openDevicePermissionSettings(platform, "capsule").catch(error => reportPilotError("settings.capsule", error))}>
+                {ui("打开实况通知设置")}
+              </button>}
+              <button type="button" className="pilot-tool" role="switch" aria-label={ui("灵动胶囊")} aria-checked={p.capsuleEnabled}
+                disabled={notifyBusy} onClick={() => void toggleCapsule(!p.capsuleEnabled)}>{ui(p.capsuleEnabled ? "关闭" : "开启")}</button>
+            </div>
+          </div>}
           <details className="pilot-pref-details">
             <summary>{ui("定位和路线")} <span>{permLabel(geoPerm)}, {ui(MAP_APPS.find(a => a.id === mapApp)?.label ?? "")}</span></summary>
             <div className="pilot-pref-actions">
-              <button type="button" className="pilot-tool" onClick={requestGeo}>{getSavedOrigin() ? ui("刷新当前位置") : ui("允许定位")}</button>
+              <button type="button" className="pilot-tool" disabled={geoBusy || geoPerm === "unsupported" || geoPerm === "restricted"}
+                onClick={() => void requestGeo()}>{ui(geoBusy ? "正在获取位置……" : geoInSettings ? "打开定位设置"
+                  : geoPerm === "granted" ? "刷新当前位置" : "允许定位")}</button>
               <button type="button" className="pilot-tool" onClick={() => jump("trace", "寻迹")}>{ui("打开寻迹")}</button>
             </div>
             <label className="pilot-pref-row">{ui("地图应用")}

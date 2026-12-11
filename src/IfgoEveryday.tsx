@@ -453,6 +453,9 @@ function IfgoWrite({ intent, allowed, onBusy, onDone, open }: {
   };
   return <>
     <h2>{ui(calendar ? "添加日程" : "写邮件")}</h2>
+    {intent.kind === "calendar" && intent.publishedHours && <p className="ifgo-action-note">
+      {ui("开始时间来自 THUBook 公布的时段，临时调整未核实。")}
+    </p>}
     <fieldset className="pr-draft-fields" disabled={state !== "idle"}>
       {!calendar && <label className="pr-field">{ui("收件人")}<input type="email" multiple value={fields.to} onChange={event => update("to", event.target.value)} /></label>}
       <label className="pr-field">{ui(calendar ? "事项" : "邮件主题")}<input value={fields.title} onChange={event => update("title", event.target.value)} /></label>

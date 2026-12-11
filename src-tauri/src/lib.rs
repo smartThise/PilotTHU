@@ -1,5 +1,8 @@
 mod mobile_http;
 mod speech;
+mod device_permissions;
+#[cfg(target_os = "windows")]
+mod device_windows;
 
 use mobile_http::MobileHttpBridge;
 use serde::Serialize;
@@ -427,7 +430,10 @@ fn is_internal_url(url: &url::Url, desktop_port: Option<u16>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_pilot_device::init());
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -438,7 +444,15 @@ pub fn run() {
             speech::pilot_speech_authorize,
             speech::pilot_speech_start,
             speech::pilot_speech_poll,
-            speech::pilot_speech_stop
+            speech::pilot_speech_stop,
+            device_permissions::pilot_location_status,
+            device_permissions::pilot_location_read,
+            device_permissions::pilot_notification_permission,
+            device_permissions::pilot_notification_test,
+            device_permissions::pilot_permission_settings,
+            device_permissions::pilot_android_sync,
+            device_permissions::pilot_android_take_target,
+            device_permissions::pilot_android_capsule_status
         ])
         .setup(|app| {
             let data_dir = pilot_data_dir(app);

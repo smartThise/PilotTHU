@@ -1,3 +1,4 @@
+import { SelectionVolunteers } from "./SelectionVolunteers.tsx";
 import { formatCampusLocation, formatSemesterLabel, getUiLocale, ui, useUiLocale } from "@pilotthu/gui";
 import "./selection.css";
 import { useFogPresence } from "./fogPresence.ts";
@@ -35,6 +36,8 @@ interface XkCourseRow {
   englishFeature?: string;
   zy?: number;
   priorityVolunteer?: boolean;
+  withdrawLocked?: boolean;
+  generalGroup?: string;
   isQueue?: boolean;
   queuePosition?: number;
   queueTotal?: number;
@@ -87,11 +90,12 @@ type SmartResult = { courses: Array<{ course: XkCourseRow; reason: string }>; su
 const PLAN_KEY = "pilotthu.xk.plan.v1";
 const STAGES_KEY = "pilotthu.xk.stages.v2";
 const DRAFT_KEY = "pilotthu.xk.drafts.v1";
+const FAVORITES_KEY = "pilotthu.xk.favorites.v1";
 const BLOCK_KEY = "pilotthu.xk.blocked.v1";
 type Draft = { id: string; title: string; semester: string; courses: XkCourseRow[] };
 type OccupiedSlot = { semester: string; day: number; start: number; end: number; label: string };
 type Browse = "training" | "catalog" | "available" | "required" | "elective" | "sports" | "selected" | "queue" | "reviews";
-type Deck = "preview" | "stage" | "solver" | "drafts" | "smart";
+type Deck = "volunteers" | "preview" | "stage" | "solver" | "drafts" | "smart";
 const FLAGS: Array<{ id: "bx" | "xx" | "rx" | "ty"; label: string }> = [
   { id: "bx", label: "必修" },
   { id: "xx", label: "限选" },
@@ -206,6 +210,9 @@ function normalizeCourse(raw: Record<string, unknown>, idx: number): XkCourseRow
     englishFeature: typeof raw.englishFeature === "string" ? raw.englishFeature.trim() : undefined,
     zy: zy >= 1 && zy <= 3 ? zy : undefined,
     priorityVolunteer: raw.priorityVolunteer === true,
+    withdrawLocked: raw.withdrawLocked === true,
+    generalGroup: GENERAL_GROUPS.find(([id, label]) => String(raw.tongshiGroup ?? raw.generalGroup ?? raw.rxklxm ?? "")
+      .includes(label) || String(raw.tongshiGroup ?? raw.generalGroup ?? raw.rxklxm ?? "").toUpperCase() === id)?.[0],
     isQueue: raw.isQueue === true || raw.queue === true,
     queuePosition: typeof raw.myPos === "number" && raw.myPos > 0 ? raw.myPos : undefined,
     queueTotal: typeof raw.queueTotal === "number" && raw.queueTotal > 0 ? raw.queueTotal : undefined,
@@ -402,6 +409,17 @@ export function PilotXkView({
 }) {
   const locale = useUiLocale();
   const [browse, setBrowse] = useState<Browse>("training");
+  const [weekdaysOnly, setWeekdaysOnly] = useState(() => localStorage.getItem("pilotthu.xk.weekdaysOnly") === "1");
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [favorites, setFavorites] = useState<Record<string, XkCourseRow[]>>(() => {
+    try { return JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "{}") as Record<string, XkCourseRow[]>; }
+    catch { return {}; }
+  });
+  const [minReviews, setMinReviews] = useState("");
+  const [minRating, setMinRating] = useState("");
+  const [volunteerFeedback, setVolunteerFeedback] = useState("");
+  useEffect(() => { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)); }, [favorites]);
+  useEffect(() => { localStorage.setItem("pilotthu.xk.weekdaysOnly", weekdaysOnly ? "1" : "0"); }, [weekdaysOnly]);
   const [deck, setDeck] = useState<Deck>("preview");
   const [split, setSplit] = useState(() => {
     try { return Math.min(56, Math.max(32, Number(localStorage.getItem("pilotthu.xk.split") ?? 42) || 42)); }
@@ -597,7 +615,7 @@ export function PilotXkView({
     return snapshot;
   };
 
-  const runSearch = useCallback(async (targetPage = 1, courseCode?: string) => {
+  const runSearch = useCallback(async (targetPage = 1, courseCode?: string, scanReviews = false) => {
     if (!isReal || !semester) return;
     const generation = ++searchLoad.current;
     searchController.current?.abort();
@@ -624,6 +642,29 @@ export function PilotXkView({
       !kcm.trim() && !teacher.trim() && res.ok && res.value?.pageKind !== "unknown" && !res.value?.rows?.length) {
       res = await searchCourses({ ...params, kcm: "", teacher: text }, controller.signal);
     }
+    let matchedPage = targetPage;
+    if (scanReviews) {
+      for (let attempt = 0; attempt < 5 && res.ok && res.value?.pageKind !== "unknown" && res.value?.rows?.length; attempt++) {
+        const courses = res.value.rows.map(normalizeCourse);
+        const summary = await pilotFetch("/__pilot/xk/review-summaries", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ courses: courses.map(item => ({ id: courseKey(item), name: item.name, teacher: item.teacher })) }),
+        }).then(response => response.json()).catch(() => null) as { ok?: boolean; value?: { matches?: Record<string, ReviewSummary> } } | null;
+        if (generation !== searchLoad.current || controller.signal.aborted) return;
+        if (!summary?.ok) break;
+        const matches = summary.value?.matches ?? {};
+        setReviewSummaries(previous => ({ ...previous, ...matches }));
+        if (courses.some(course => {
+          const rating = matches[courseKey(course)];
+          return (!minReviews || (rating?.count ?? 0) >= Number(minReviews)) && (!minRating || (rating?.avg ?? 0) >= Number(minRating));
+        })) break;
+        if (attempt === 4 || !(res.value.totalPages ? matchedPage < res.value.totalPages : res.value.hasMore)) break;
+        const next = await searchCourses({ ...params, page: matchedPage + 1 }, controller.signal);
+        if (!next.ok || next.value?.pageKind === "unknown" || !next.value?.rows?.length) break;
+        matchedPage++;
+        res = next;
+      }
+    }
     if (generation !== searchLoad.current || controller.signal.aborted) return;
     setLoading(false);
     if (!res.ok || !res.value || res.value.pageKind === "unknown" || (targetPage > 1 && !res.value.rows?.length)) {
@@ -632,12 +673,22 @@ export function PilotXkView({
     }
     setRows((res.value.rows ?? []).map(normalizeCourse));
     setSearched(true);
-    setPage(res.value.page ?? targetPage);
-    setHasMore(res.value.totalPages ? targetPage < res.value.totalPages : Boolean(res.value.hasMore));
+    setPage(res.value.page ?? matchedPage);
+    setHasMore(res.value.totalPages ? matchedPage < res.value.totalPages : Boolean(res.value.hasMore));
     setTotalPages(res.value.totalPages);
     setTotalRows(res.value.totalRows);
-  }, [isReal, semester, query, queryField, kcm, teacher, kch, weekday, section, onlyAvailable, gradAvail, department, grade, generalGroup, feature, browse]);
+  }, [isReal, semester, query, queryField, kcm, teacher, kch, weekday, section, onlyAvailable, gradAvail, department, grade, generalGroup, feature, browse, minReviews, minRating]);
 
+  const termFavorites = favorites[semester] ?? EMPTY_PLAN;
+  const isFavorite = (course: XkCourseRow) => termFavorites.some(item => sectionKey(item) === sectionKey(course));
+  const toggleFavorite = (course: XkCourseRow) => {
+    if (!semester) return;
+    setFavorites(previous => {
+      const current = previous[semester] ?? [];
+      return { ...previous, [semester]: current.some(item => sectionKey(item) === sectionKey(course))
+        ? current.filter(item => sectionKey(item) !== sectionKey(course)) : [...current, course] };
+    });
+  };
   const browsingCatalog = !["training", "selected", "queue", "reviews"].includes(browse) || browse === "training" && !trainingPlan.length;
   useEffect(() => {
     if (!browsingCatalog || !semester || enrolledBusy) return;
@@ -870,7 +921,7 @@ export function PilotXkView({
   };
 
   const submitDrop = async (c: XkCourseRow) => {
-    if (actionInFlight.current || enrolledBusy || !c.seq || !semester) return;
+    if (actionInFlight.current || enrolledBusy || !c.seq || !semester || c.withdrawLocked) return;
     if (!window.confirm(ui(c.isQueue ? "确认退出 {course} 的候补队列？" : "确认退选 {course}？", {
       course: `${courseTitle(c)} (${courseKey(c)})`,
     }))) return;
@@ -884,9 +935,20 @@ export function PilotXkView({
     const official = selectedByKey.get(sectionKey(c));
     if (actionInFlight.current || enrolledBusy || !official?.seq || !semester || official.zy !== c.zy || !canAdjust(official, nextZy)) return;
     if (!window.confirm(ui("确认将 {course} 调整为第 {choice} 志愿？", { course: courseTitle(official), choice: nextZy }))) return;
+    const generation = selectionLoad.current;
+    setVolunteerFeedback(ui("正在向教务提交志愿…"));
     await runCourseWrite(async () => {
-      await sendCourseWrite("change", official, { zy: nextZy });
-      return ui("志愿已更新");
+      try {
+        await sendCourseWrite("change", official, { zy: nextZy });
+        if (semesterRef.current !== semester || selectionLoad.current !== generation) return "";
+        const message = ui("教务已确认 {course} 的第 {choice} 志愿", { course: courseTitle(official), choice: nextZy });
+        setVolunteerFeedback(message);
+        return message;
+      } catch (error) {
+        if (semesterRef.current !== semester || selectionLoad.current !== generation) return "";
+        setVolunteerFeedback(error instanceof Error ? error.message : ui("教务未确认此操作"));
+        throw error;
+      }
     });
   };
 
@@ -949,7 +1011,10 @@ export function PilotXkView({
     for (const block of blocks) if (meetings.some(left => selectionOverlap(left, selectionBlock(block.day, block.start, block.end)))) hits.push(block.label);
     return [...new Set(hits)];
   };
-  const visibleRows = rows.filter(course => {
+  const visibleRows = (onlyFavorites ? termFavorites : rows).filter(course => {
+    const rating = reviewSummaries[courseKey(course)];
+    const reviewMatches = (!minReviews || (rating?.count ?? 0) >= Number(minReviews)) &&
+      (!minRating || (rating?.avg ?? 0) >= Number(minRating));
     const creditMatches = !creditFilter || (creditFilter === "5+" ? course.credit >= 5 : course.credit === Number(creditFilter));
     const typeMatches = browse === "required" ? flagOf(course) === "bx" : browse === "elective" ? flagOf(course) === "xx" :
       browse === "sports" ? flagOf(course) === "ty" : true;
@@ -960,7 +1025,7 @@ export function PilotXkView({
       meetings.some(meeting => (excludeDays || !weekdays.length || weekdays.includes(meeting.day))
         && (!section || matchingPeriods(meeting).some(slot => slot.period === Number(section))))
     );
-    return courseKey(course) === focusKey || (creditMatches && typeMatches && shortlisted && scheduleMatches);
+    return courseKey(course) === focusKey || (creditMatches && typeMatches && shortlisted && scheduleMatches && reviewMatches);
   });
   if (sortBy === "credits") visibleRows.sort((a, b) => b.credit - a.credit);
   if (sortBy === "available") visibleRows.sort((a, b) => (atCapacity(b)?.qRemaining ?? b.remaining ?? -1) - (atCapacity(a)?.qRemaining ?? a.remaining ?? -1));
@@ -972,7 +1037,8 @@ export function PilotXkView({
     if (actual.isQueue || queuePhase !== false) return null;
     const vol = volunteers[courseKey(displayed)] ?? volunteers[courseKey(actual)];
     const officialFlag = vol?.volSports || flagOf(displayed) === "ty" ? "ty" : actual.flag ?? flagOf(actual);
-    return estimateSelection(vol, actual.priorityVolunteer ? "rx" : officialFlag, actual.priorityVolunteer ? 0 : actual.zy ?? 3);
+    const currentRank = actual.priorityVolunteer ? 0 : actual.zy;
+    return currentRank === undefined ? null : estimateSelection(vol, actual.priorityVolunteer ? "rx" : officialFlag, currentRank, currentRank);
   };
   const renderClassStats = (course: XkCourseRow, flag?: SelectionFlag, zy?: number,
     onChoice?: (flag: SelectionFlag, zy: number) => void) => {
@@ -983,7 +1049,7 @@ export function PilotXkView({
       volunteer={volunteers[courseKey(course)]}
       capacity={live?.qCapacity ?? course.capacity} remaining={live?.qRemaining ?? course.remaining} queue={live?.qQueue}
       position={enrolled?.queuePosition ?? course.queuePosition} total={enrolled?.queueTotal ?? course.queueTotal}
-      flag={flag} zy={zy} onChoice={onChoice ? (type, rank) => { if (validChoices.includes(type)) onChoice(type, rank); } : undefined} />;
+      flag={enrolled?.priorityVolunteer ? "rx" : enrolled?.flag ?? flag} zy={enrolled?.priorityVolunteer ? 0 : enrolled?.zy ?? zy} onChoice={onChoice ? (type, rank) => { if (validChoices.includes(type)) onChoice(type, rank); } : undefined} />;
   };
   const reviewOf = (course: XkCourseRow) => ({
     name: course.name, englishName: course.englishName, teacher: course.teacher, id: reviewSummaries[courseKey(course)]?.id,
@@ -1207,15 +1273,16 @@ export function PilotXkView({
         .map(course => [sectionKey(course), course]));
       const requested = new Map(draft.courses.map(course => [sectionKey(course), course]));
       const additions = [...requested.values()].filter(course => !official.has(sectionKey(course)));
-      const removals = [...official.values()].filter(course => !requested.has(sectionKey(course)));
+      const removals = [...official.values()].filter(course => !course.withdrawLocked && !requested.has(sectionKey(course)));
       const adjustments = [...requested].flatMap(([id, course]) => {
         const current = official.get(id);
         const to = course.zy ?? 3;
         return current && !current.isQueue && !current.priorityVolunteer && current.zy &&
           [1, 2, 3].includes(to) && current.zy !== to ? [{ current, to }] : [];
       }).sort((a, b) => b.to - a.to);
+      const lockedCodes = new Set([...official.values()].filter(course => course.withdrawLocked).map(course => course.code));
       const repeats = new Set(draft.courses.map(course => course.code));
-      if (repeats.size !== requested.size || additions.some(course => !course.seq || course.origin)) {
+      if (repeats.size !== requested.size || additions.some(course => !course.seq || course.origin || lockedCodes.has(course.code))) {
         setSubmissionStatus(ui("草稿中含外校课、同课不同班或未定班次，请先处理这些课程。"));
         return;
       }
@@ -1270,7 +1337,7 @@ export function PilotXkView({
           {queuePhase !== null && <span className="xk-stage-label">{ui(queuePhase ? "余量与候补" : "志愿统计")}</span>}
           {semesters.length > 0 && <select className="pv-select" aria-label={ui("学期")} value={semester} disabled={actionBusy} onChange={e => {
             const next = e.target.value;
-            setSemester(next); setSelected([]); setTrainingPlan([]); setRows([]); setQueueMap({}); setQueuePhase(null);
+            semesterRef.current = next; setSemester(next); setVolunteerFeedback(""); setSelected([]); setTrainingPlan([]); setRows([]); setQueueMap({}); setQueuePhase(null);
             setVolunteers({}); setChoices({}); setSuggestions([]); setReviewSummaries({}); setTrainingOffers({}); setReviewTarget(null);
             setSearched(false); setActiveCourse(null); ++detailLoad.current;
             smartController.current?.abort(); setSmartResult(null); setSmartDone(false);
@@ -1385,6 +1452,13 @@ export function PilotXkView({
                   <select aria-label={ui("课表冲突")} className="pv-select" value={conflictFilter} onChange={e => setConflictFilter(e.target.value)}>
                     <option value="">{ui("不限冲突")}</option><option value="free">{ui("与预览课表无冲突")}</option><option value="conflict">{ui("仅与预览课表冲突")}</option>
                   </select>
+                  <button type="button" className="pilot-tool" aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(!onlyFavorites)}>{ui("只看收藏")}</button>
+                  <select className="pv-select" aria-label={ui("评价条数")} value={minReviews} onChange={e => setMinReviews(e.target.value)}>
+                    <option value="">{ui("不限评价条数")}</option>{[1, 5, 10].map(value => <option key={value} value={value}>{value}+</option>)}
+                  </select>
+                  <select className="pv-select" aria-label={ui("最低评分")} value={minRating} onChange={e => setMinRating(e.target.value)}>
+                    <option value="">{ui("不限评分")}</option>{[3, 4, 4.5].map(value => <option key={value} value={value}>★ ≥ {value}</option>)}
+                  </select>
                   <select aria-label={ui("排序")} className="pv-select" value={sortBy} onChange={e => setSortBy(e.target.value)}>
                     <option value="">{ui("本页排序")}</option><option value="available">{ui("余量从多到少")}</option><option value="credits">{ui("学分从高到低")}</option>
                   </select>
@@ -1440,6 +1514,9 @@ export function PilotXkView({
                 const hasSeats = (atCapacity(course)?.qRemaining ?? course.remaining ?? 1) > 0;
                 const setChoice = (flag: SelectionFlag, zy: number) => setChoices(previous => ({ ...previous, [key]: { flag, zy } }));
                 return <article className="xk-course-card xk-surface" key={key} data-course-key={key} data-highlight={focusKey === key} data-selected={!!current && !current.isQueue}>
+                  <button type="button" className="xk-small xk-favorite" aria-pressed={isFavorite(course)}
+                    aria-label={ui(isFavorite(course) ? "取消收藏教学班" : "收藏教学班")} onClick={() => toggleFavorite(course)}>{isFavorite(course) ? "★" : "☆"}</button>
+
                   <header className="xk-card-top">
                     <div className="xk-card-title">
                       {course.origin && <span className="xk-tag" data-tone="blue">{ui(course.origin)}</span>}
@@ -1482,7 +1559,8 @@ export function PilotXkView({
                           {[3, 2, 1].map(rank => <option key={rank} value={rank}>{ui("{rank} 志愿", { rank })}</option>)}
                         </select>
                       </>}
-                      {renderOfficialVolunteer(current)}
+                      {course.generalGroup && <span className="xk-tag" data-tone="violet">{ui(GENERAL_GROUPS.find(([code]) => code === course.generalGroup)?.[1] ?? course.generalGroup)}</span>}
+                  {renderOfficialVolunteer(current)}
                       {probability && <small className="xk-inline-prob">{Math.round(probability.chance * 100)}%</small>}
                     </div>
                     <div className="xk-row-tools">
@@ -1490,7 +1568,7 @@ export function PilotXkView({
                         {staged.has(key) ? ui("已暂存") : ui("暂存")}
                       </button>
                       {current && !course.origin ? <button type="button" className="xk-small xk-danger" disabled={!current.seq || enrolledBusy || actionBusy}
-                        onClick={() => void submitDrop(current)}>{ui(current.isQueue ? "退队" : "退课")}</button> :
+                        aria-disabled={current.withdrawLocked || undefined} onClick={() => void submitDrop(current)}>{ui(current.withdrawLocked ? "不可退选" : current.isQueue ? "退队" : "退课")}</button> :
                         !course.origin && <button type="button" className="xk-small xk-primary" disabled={!course.seq || actionBusy ||
                           enrolledBusy || selected.some(item => item.code === course.code)} onClick={() => void submitSelect(course, { flag: choice.flag!, zy: choice.zy! })}>
                           {ui(hasSeats ? "选课" : "排队选课")}
@@ -1504,6 +1582,8 @@ export function PilotXkView({
                 <button type="button" className="pilot-tool" disabled={page <= 1 || loading} onClick={() => void runSearch(page - 1)}>{ui("上一页")}</button>
                 <span>{page}{totalPages ? ` / ${totalPages}` : ""}{totalRows === undefined ? "" : ` · ${totalRows}`}</span>
                 <button type="button" className="pilot-tool" disabled={!hasMore || loading} onClick={() => void runSearch(page + 1)}>{ui("下一页")}</button>
+                {!onlyFavorites && (minReviews || minRating) && hasMore && <button type="button" className="pilot-tool" disabled={loading}
+                  onClick={() => void runSearch(page + 1, undefined, true)}>{ui("跨页查找评价")}</button>}
               </div>}
             </>}
 
@@ -1530,8 +1610,8 @@ export function PilotXkView({
                 <div className="xk-card-actions">
                   {course.isQueue && <span className="pv-muted">{queueTextOf(course) || ui("候补")}</span>}
                   {renderOfficialVolunteer(course)}
-                  <button type="button" className="pilot-tool" disabled={enrolledBusy || actionBusy || !course.seq || Boolean(course.origin)}
-                    onClick={() => void submitDrop(course)}>{ui(course.isQueue ? "退队" : "退课")}</button>
+                  <button type="button" className="pilot-tool" disabled={enrolledBusy || actionBusy || !course.seq || Boolean(course.origin) || course.withdrawLocked}
+                    onClick={() => void submitDrop(course)}>{ui(course.withdrawLocked ? "不可退选" : course.isQueue ? "退队" : "退课")}</button>
                 </div>
               </article>)}
               {!enrolledBusy && (browse === "selected" ? !selectedCourses.length : !waitlist.length) &&
@@ -1598,12 +1678,24 @@ export function PilotXkView({
 
         <section className="pilot-xk-pane xk-deck" aria-label={ui("排课方案")}>
           <nav className="xk-deck-tabs" aria-label={ui("排课方案")}>
-            {([["preview", "课表预览"], ["stage", "暂存箱"], ["drafts", "草稿"], ["smart", "智能选课"]] as const).map(([id, label]) => {
+            {([["preview", "课表预览"], ["volunteers", "志愿调整"], ["stage", "暂存箱"], ["drafts", "草稿"], ["smart", "智能选课"]] as const).map(([id, label]) => {
               const count = id === "stage" ? plan.length : id === "drafts" ? termDrafts.length : 0;
               return <button key={id} type="button" aria-pressed={deck === id || deck === "solver" && id === "stage"} onClick={() => setDeck(id)}>{ui(label)}{count > 0 && <small>{count}</small>}</button>;
             })}
           </nav>
           <div className="xk-deck-body">
+            {deck === "volunteers" && <SelectionVolunteers loading={enrolledBusy} disabled={actionBusy || enrolledBusy}
+              rows={selectedCourses.map(course => ({ id: courseKey(course), title: courseTitle(course), subtitle: course.teacher,
+                flag: course.priorityVolunteer ? "rx" : course.flag ?? flagOf(course), rank: course.priorityVolunteer ? 0 : course.zy }))}
+              flagName={flagLabel} feedback={volunteerFeedback}
+              estimate={(id, rank) => {
+                const course = selectedCourses.find(item => courseKey(item) === id);
+                if (!course || queuePhase !== false) return null;
+                const current = course.priorityVolunteer ? 0 : course.zy;
+                return estimateSelection(volunteers[id], course.priorityVolunteer ? "rx" : course.flag ?? flagOf(course), rank, current)?.chance ?? null;
+              }}
+              change={(id, rank) => { const course = selectedCourses.find(item => courseKey(item) === id); if (course) void submitChangeZy(course, rank); }}
+              open={id => { const course = selectedCourses.find(item => courseKey(item) === id); if (course) void openCourse(course); }} />}
             {deck === "preview" && <div className="xk-preview-card xk-surface">
               <div className="xk-preview-heading">
                 <strong>{ui("课表预览")}</strong>
@@ -1615,6 +1707,9 @@ export function PilotXkView({
                   <button type="button" aria-pressed={previewMode === "stage"} onClick={() => { setPreviewMode("stage"); setPreview(null); }}>{ui("预览暂存")}</button>
                   {preview && <button type="button" aria-pressed={previewMode === "custom"} onClick={() => setPreviewMode("custom")}>{previewLabel}</button>}
                 </div>
+                <button type="button" className="pilot-tool" aria-pressed={weekdaysOnly} onClick={() => setWeekdaysOnly(!weekdaysOnly)}>
+                  {ui(weekdaysOnly ? "显示周末" : "隐藏周末")}
+                </button>
                 <details className="xk-block-editor">
                   <summary>{ui("添加占用")}</summary>
                   <form className="pv-row" onSubmit={event => {
@@ -1638,7 +1733,7 @@ export function PilotXkView({
                   </div>)}
                 </details>
               </div>
-              <SelectionWeek items={timetableItems} renderActions={id => {
+              <SelectionWeek items={timetableItems} weekdaysOnly={weekdaysOnly} renderActions={id => {
                 const course = previewCourses.find(item => courseKey(item) === id);
                 return course ? renderOfficialVolunteer(selectedByKey.get(sectionKey(course)), true) : null;
               }} onJump={id => {

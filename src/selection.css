@@ -224,3 +224,18 @@
   .xk-plan-row .xk-row-tools { justify-content: end; }
   .xk-preview-card { padding-inline: 7px; }
 }
+
+.xk-timeline[data-weekdays-only=true] .xk-timeline-head > div,
+.xk-timeline[data-weekdays-only=true] .xk-timeline-columns { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.xk-volunteer-overview, .xk-volunteer-group { display: grid; gap: 12px; }
+.xk-volunteer-group { padding: 14px; }
+.xk-volunteer-group h3 { margin: 0; }
+.xk-volunteer-tier { display: grid; gap: 6px; border-top: 1px solid var(--xk-line); padding-top: 8px; }
+.xk-volunteer-tier-head, .xk-volunteer-course { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.xk-volunteer-tier-head { color: var(--pt-ink-soft); }
+.xk-volunteer-course-title { display: grid; flex: 1; min-width: 0; padding: 4px 0; border: 0; text-align: start; color: inherit; background: transparent; }
+.xk-volunteer-course-title small, .xk-volunteer-chances small { color: var(--pt-ink-soft); }
+.xk-volunteer-chances { display: flex; gap: 4px; }
+.xk-volunteer-chances button { display: grid; justify-items: center; }
+.xk-volunteer-chances button[data-current=true] { outline: 1px solid currentColor; opacity: 1; }
+.xk-favorite { float: inline-end; }

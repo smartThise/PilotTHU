@@ -4,6 +4,11 @@ import { getUiLocale, ui } from "./i18n.ts";
 export const cx = (...parts: Array<string | false | null | undefined>): string =>
   parts.filter((p): p is string => typeof p === "string" && p.length > 0).join(" ");
 
+// WebKit can report isComposing=false on the key that commits an IME candidate.
+export function isImeKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 export const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
 export const num = (v: unknown, fallback = 0): number =>

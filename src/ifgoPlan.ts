@@ -3,20 +3,24 @@ import { buildCampusAgenda, campusWeek, scheduleEventRef, shiftCampusDate, type 
 import { parseCampusIntent, validRechargeAmount, type CampusIntent, type SeatVisitPreference } from "./campusIntent.ts";
 import { CLASSROOM_FREE, classroomDateMatches, classroomLocation, classroomOnFloor, classroomRoomMatches, resolveClassroomBuilding, type ClassroomAvailability, type ClassroomBuilding } from "./classroomAvailability.ts";
 import type { EverydayIntent, ReadKind } from "./everydayIntent.ts";
+import type { KnowledgeLookup, KnowledgeResult, PublishedHours } from "./ifgoKnowledgeLookup.ts";
 import type { LibraryBooking } from "./libraryAreas.ts";
 import type { PilotData } from "./pilotData.ts";
 import { mapScheduleWindow } from "./realData.ts";
 import { CAMPUS_PERIODS, clockMinutes } from "./scheduleTime.ts";
+import { fetchWasherData, washerBuildingMatches, washerFloorMatches, type WasherRoom, type WasherBuilding, type WasherKind } from "./washerData.ts";
 
 const CAPABILITIES = {
   "classrooms": "查教室。input: building, floor(整数), room, date, endDate, period(1–6), capacity(最少人数), from, until(HH:mm)。给房间号可查占用。返回 slots(教务确认空闲的时段数组), date, endDate。",
   "agenda": "查个人日程、课表和考试。input: date, endDate, kinds(可选数组 course/exam/agenda，省略表示全部), topic(课程或事项), period(1–6), from, until(HH:mm)。返回 events(匹配事项), busy(整段范围的冲突时段), date, endDate。",
   "pick": "从真实候选中选时段或事项。input: options(引用 slots 或 events), busy(可选引用冲突时段), conflicts(只有用户明确要求不查个人课表日历才传 false), from, until(HH:mm), duration(分钟), after(可选引用一项，选在该事项结束之后), order(earliest/latest)。返回 slot, date, start, end, location, title。",
-  "calendar": "准备日程。input: booking(引用预约回执，同一请求中把预约本身记到日历时必填), slot(已查时段), after(已有事项/列表), occurrence(first/last), delay, duration(分钟), title, date, start, end, location, allDay。依赖 booking/slot 时省略重复字段。",
+  "calendar": "创建日程草稿。input: booking(引用预约回执), slot(已查时段), hours(必须引用 knowledge 的 hours，按开放时间建日程), at(opening/closing，使用 hours 时必填), after(已有事项/列表), occurrence(first/last), delay, duration(用户给出时填写分钟), title, date, start, end, location, allDay。使用 booking/slot/hours 时省略重复时间和地点。",
   "recharge": "准备校园卡充值。input: quote(用户原文中完整、连续的请求片段，含金额和支付方式)。",
   "seat": "准备图书馆座位预约。input: quote(含馆舍楼层日期时间的原文), part(morning/afternoon/evening), from, until(HH:mm，确切时间才写)。返回 booking(确认预约成功后才可用)。",
   "mail": "准备校园邮箱草稿。input: to(必须来自原文), subject, body。只生成草稿。",
-  "read": "查其他信息。input: view(deadlines=作业/homework，files=课件/附件，notices=通知，balance/inbox/services), date, endDate, courseTopic(保留课程或学科名和简称), keyword, upcoming, nextDays。独立查询分步。",
+  "washers": "查宿舍楼洗衣设备实时状态、空闲和剩余时间。input: building(用户给出的楼栋或简称，保留单元号及东楼、西楼等分区；未指定单元则查整栋), floor(用户指定的楼层整数，区分楼号、单元号和楼层), kind(washer=洗衣机,dryer=烘干机,shoes=洗鞋机,all=全部)。使用现有设备数据源。",
+  "read": "查其他信息。input: view(deadlines=作业/homework，files=课件/附件，notices=通知，balance=余额，inbox=邮箱，services=行政办事目录), date, endDate, courseTopic(保留课程或学科名和简称), keyword, upcoming, nextDays。独立查询分步。",
+  "knowledge": "从 THUBook 校园手册查公开知识，包括场所开门、关门时间。input: question(只包含此查询的原始问题及具体场所), hoursOn(后续步骤要使用公布时段的日期 YYYY-MM-DD)。returns: hours(可供日程引用的日期、地点及公布的开门和关门时间)。",
 } as const;
 type Tool = keyof typeof CAPABILITIES;
 export const IFGO_CAPABILITIES = Object.entries(CAPABILITIES).map(([id, description]) => id + " " + description).join("\n");
@@ -51,10 +55,27 @@ export function parseIfgoPlan(value: unknown): IfgoPlan | null {
     ids.add(id);
     return [{ id, tool: tool as Tool, input: record(input) }];
   });
+  const byId = new Map(steps.map(step => [step.id, step]));
+  for (const step of steps) {
+    if (step.tool !== "calendar") continue;
+    const ref = reference(step.input.hours) ?? reference(step.input.start);
+    if (!ref) continue;
+    const earlier = byId.get(ref.step);
+    if (earlier?.tool !== "knowledge") continue;
+    // Older plans used start/end references. Normalize the tool output before execution.
+    if (step.input.hours === undefined && ["start", "open", "opensAt", "close", "closesAt"].includes(ref.field)) {
+      const { start: _start, end: _end, ...input } = step.input;
+      step.input = { ...input, hours: "$" + earlier.id + ".hours",
+        at: ref.field === "close" || ref.field === "closesAt" ? "closing" : "opening" };
+    }
+    if (step.input.hours !== undefined && !earlier.input.hoursOn && dateValue(step.input.date)) {
+      earlier.input = { ...earlier.input, hoursOn: step.input.date };
+    }
+  }
   const show = Array.isArray(response.show) ? [...new Set(response.show.filter((id): id is string => typeof id === "string" && ids.has(id)))] : [];
   const referenced = new Set(steps.flatMap(step => Object.values(step.input).flatMap(value => reference(value)?.step ?? [])));
   for (const [index, step] of steps.entries()) {
-    if (referenced.has(step.id) || show.includes(step.id)) continue;
+    if (show.includes(step.id) || (referenced.has(step.id) && step.tool !== "knowledge")) continue;
     const following = show.findIndex(id => steps.findIndex(item => item.id === id) > index);
     show.splice(following < 0 ? show.length : following, 0, step.id);
   }
@@ -75,6 +96,8 @@ type ClassroomRow = { name: string; date: string; statuses: Array<number | undef
 export type IfgoCard =
   | { kind: "everyday"; intent: EverydayIntent }
   | { kind: "action"; intent: CampusIntent }
+  | { kind: "knowledge"; result: KnowledgeResult }
+  | { kind: "washers"; building: string; floor?: number; device: WasherKind; sections: Array<{ building: WasherBuilding; rooms: WasherRoom[]; failed?: true }> }
   | { kind: "classrooms"; building: string; floor?: number; room?: string; date: string; endDate: string; periods: number[]; rows: ClassroomRow[] }
   | { kind: "events"; date: string; endDate: string; events: Array<TimeSlot & { title: string }> }
   | { kind: "slot"; slot: TimeSlot };
@@ -85,12 +108,14 @@ export type IfgoResult =
   | { status: "error"; tool: Tool; reason: string };
 export type IfgoRead = <T>(method: string, args: unknown[], signal: AbortSignal) => Promise<T>;
 export type IfgoEnvironment = { query: string; today: string; now: number; data: PilotData; signal: AbortSignal; read: IfgoRead;
-  bookings?: Readonly<Record<string, LibraryBooking>> };
+  bookings?: Readonly<Record<string, LibraryBooking>>; lookupKnowledge?: KnowledgeLookup; washerBuilding?: WasherBuilding | null;
+  readWashers?: typeof fetchWasherData };
 
 const READ_LABELS: Record<Tool, string> = {
   classrooms: "空教室查询", agenda: "日程", pick: "选择时段", calendar: "添加日程",
-  recharge: "校园卡充值", seat: "预约图书馆座位", mail: "写邮件", read: "校园信息",
+  recharge: "校园卡充值", seat: "预约图书馆座位", mail: "写邮件", read: "校园信息", knowledge: "THUBook", washers: "宿舍洗衣设备",
 };
+export const isPublicIfgoTool = (tool: Tool | undefined) => tool === "knowledge" || tool === "washers";
 export const ifgoToolLabel = (tool: Tool) => READ_LABELS[tool];
 const integer = (value: unknown, min: number, max: number) =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
@@ -241,6 +266,27 @@ async function pick(input: Values, env: IfgoEnvironment): Promise<StepOutput> {
 }
 
 function calendar(input: Values): StepOutput {
+  if (input.hours !== undefined) {
+    const hours = input.hours as PublishedHours;
+    const date = dateValue(hours.date);
+    const opening = input.at === "opening";
+    const boundary = clockMinutes(timeValue(opening ? hours.opensAt : input.at === "closing" ? hours.closesAt : ""));
+    if (!date || !hours.venue || boundary === null || (input.date !== undefined && input.date !== date)) {
+      throw new Error("暂时无法核对日程要用的开放时间");
+    }
+    const startMinutes = boundary + (integer(input.delay, 0, 1440) ?? 0);
+    const firstEnd = opening ? clockMinutes(hours.firstClosesAt) : null;
+    const duration = integer(input.duration, 1, 1440);
+    const endMinutes = Math.min(startMinutes + (duration ?? 30),
+      duration === undefined ? firstEnd ?? 1439 : 1439);
+    if (endMinutes <= startMinutes || (duration !== undefined && endMinutes - startMinutes < duration)) {
+      throw new Error("请确认跨天的日程时间");
+    }
+    return { values: {}, card: { kind: "everyday", intent: {
+      kind: "calendar", title: string(input.title) || hours.venue, date, start: asClock(startMinutes), end: asClock(endMinutes),
+      location: hours.venue, allDay: false, publishedHours: true,
+    } } };
+  }
   const booking = record(input.booking);
   if (input.booking !== undefined) {
     const date = dateValue(booking.date);
@@ -300,8 +346,27 @@ function scopedRead(input: Values): StepOutput {
   } } };
 }
 
+async function washers(input: Values, env: IfgoEnvironment): Promise<StepOutput> {
+  const building = string(input.building);
+  const floor = integer(input.floor, -10, 50);
+  const device: WasherKind = input.kind === "washer" || input.kind === "dryer" || input.kind === "shoes" ? input.kind : "all";
+  const read = env.readWashers ?? fetchWasherData;
+  const groups = building ? (await read(null, { catalog: true, signal: env.signal })).groups ?? [] : [];
+  const matches = washerBuildingMatches(groups, building, env.washerBuilding);
+  const sections = await Promise.all(matches.map(async target => {
+    try {
+      const { rooms } = await read(target, { signal: env.signal });
+      return { building: target, rooms: (rooms ?? []).filter(room => washerFloorMatches(room, floor, target)) };
+    } catch {
+      env.signal.throwIfAborted();
+      return { building: target, rooms: [], failed: true as const };
+    }
+  }));
+  return { values: { sections }, card: { kind: "washers", building, floor, device, sections } };
+}
+
 const execute = {
-  classrooms, agenda, pick, calendar,
+  classrooms, agenda, pick, calendar, washers,
   recharge: (input: Values, env: IfgoEnvironment) => action(input, env, "recharge"),
   seat: (input: Values, env: IfgoEnvironment) => action(input, env, "seat"),
   mail: (input: Values, env: IfgoEnvironment): StepOutput => {
@@ -312,9 +377,14 @@ const execute = {
     } } };
   },
   read: scopedRead,
+  knowledge: async (input: Values, env: IfgoEnvironment): Promise<StepOutput> => {
+    const result = await env.lookupKnowledge?.(string(input.question, 280) || env.query, dateValue(input.hoursOn) || undefined, env.signal);
+    if (!result || result.unavailable) throw new Error("暂时无法读取手册");
+    return { values: result.hours ? { hours: result.hours } : {}, card: { kind: "knowledge", result } };
+  },
 };
 
-const requiresLookup: Partial<Record<Tool, string[]>> = { pick: ["options", "busy", "after"], calendar: ["slot", "after", "booking"] };
+const requiresLookup: Partial<Record<Tool, string[]>> = { pick: ["options", "busy", "after"], calendar: ["slot", "after", "booking", "hours"] };
 class WaitingForConfirmation extends Error {}
 
 export async function runIfgoPlan(plan: IfgoPlan, env: IfgoEnvironment, publish: (id: string, result: IfgoResult) => void) {
@@ -349,12 +419,17 @@ export async function runIfgoPlan(plan: IfgoPlan, env: IfgoEnvironment, publish:
           throw new Error("前一步没有返回可用结果");
         }
         const field = ref.field || key;
+        if (step.tool === "calendar" && key === "hours" && (byId.get(ref.step)?.tool !== "knowledge" || field !== "hours")) {
+          throw new Error("日程需要引用可核对的开放时间");
+        }
         if (field === "booking" && output.card?.kind === "action" && output.card.intent.kind === "seat") {
           const booking = env.bookings?.[ref.step];
           if (!booking) throw new WaitingForConfirmation();
           return [key, booking] as const;
         }
-        if (!Object.hasOwn(output.values, field)) throw new Error("前一步没有返回所需信息");
+        if (!Object.hasOwn(output.values, field)) {
+          throw new Error(key === "hours" ? "手册里没有能核对的开放时段" : "前一步没有返回所需信息");
+        }
         return [key, output.values[field]] as const;
       })));
       env.signal.throwIfAborted();

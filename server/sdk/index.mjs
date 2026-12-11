@@ -146603,6 +146603,9 @@ async function dropXkCourse(s2, opts) {
   const { entry, semester } = await ensure(s2, opts.semester);
   const tokenPage = opts.isQueue ? await proxyZhjwxkApi(s2, entry, `/xkBks.vxkBksXkbBs.do?m=dlSearchTab&p_xnxq=${semester}`) : await proxyZhjwxkApi(s2, entry, `/xkBks.vxkBksXkbBs.do?m=yxSearchTab&p_xnxq=${semester}&tokenPriFlag=yx`);
   assertNotDenied(s2, tokenPage);
+  if (!opts.isQueue && parseXkSelectedFull(tokenPage).some((row2) => row2.withdrawLocked && row2.code === opts.code && normSeq(row2.seq) === normSeq(opts.seq))) {
+    return { ok: false, msg: "\u6559\u52A1\u6807\u8BB0\u4E3A\u4E0D\u53EF\u9000\u9009", where: "selected" };
+  }
   const token2 = TOKEN_RE().exec(tokenPage)?.[1];
   if (!token2) return { ok: false, msg: "\u65E0\u6CD5\u83B7\u53D6 token", where: "none" };
   const form = opts.isQueue ? { m: "dlDelete", p_xnxq: semester, page: "", token: token2, p_del_id: `${semester};${opts.code};${opts.seq};` } : {
@@ -146636,11 +146639,14 @@ async function dropXkCourse(s2, opts) {
   return { ok: false, msg: opts.isQueue ? "\u9000\u961F\u7ED3\u679C\u672A\u786E\u8BA4\uFF0C\u8BF7\u5237\u65B0\u5019\u8865\u5217\u8868" : "\u9000\u9009\u7ED3\u679C\u672A\u786E\u8BA4\uFF0C\u8BF7\u5237\u65B0\u5DF2\u9009\u8BFE\u7A0B", where: "none" };
 }
 async function changeXkVolunteer(s2, opts) {
+  if (![1, 2, 3].includes(opts.zy)) return { ok: false, msg: "\u65E0\u6548\u7684\u5FD7\u613F\u6863\u4F4D", where: "none" };
   const { entry, semester } = await ensure(s2, opts.semester);
   const tokenPage = await proxyZhjwxkApi(s2, entry, `/xkBks.vxkBksXkbBs.do?m=yxSearchTab&p_xnxq=${semester}&tokenPriFlag=yx`);
   assertNotDenied(s2, tokenPage);
   const current = parseXkSelectedFull(tokenPage).find((row2) => row2.code === opts.code && normSeq(row2.seq) === normSeq(opts.seq));
-  if (current?.priorityVolunteer) return { ok: false, msg: "\u4F18\u5148\u5FD7\u613F\u4E0D\u53EF\u8C03\u6574", where: "none" };
+  if (!current) return { ok: false, msg: "\u5728\u672C\u5B66\u671F\u672A\u627E\u5230\u5DF2\u9009\u6559\u5B66\u73ED", where: "none" };
+  if (current.zy === opts.zy && !current.priorityVolunteer) return { ok: true, msg: `\u5F53\u524D\u5DF2\u662F\u7B2C ${opts.zy} \u5FD7\u613F`, where: "selected" };
+  if (current.priorityVolunteer) return { ok: false, msg: "\u4F18\u5148\u5FD7\u613F\u4E0D\u53EF\u8C03\u6574", where: "none" };
   const token2 = TOKEN_RE().exec(tokenPage)?.[1];
   if (!token2) return { ok: false, msg: "\u65E0\u6CD5\u83B7\u53D6 token", where: "none" };
   const resp = await postZhjwxkApi(s2, entry, "/xkBks.vxkBksXkbBs.do", {
@@ -146655,12 +146661,19 @@ async function changeXkVolunteer(s2, opts) {
     jhzy_zy: String(opts.zy)
   });
   const result2 = writeResultOf(resp, "volunteer");
-  if (result2) return result2;
-  await sleep(1e3);
-  const check3 = await proxyZhjwxkApi(s2, entry, `/xkBks.vxkBksXkbBs.do?m=yxSearchTab&p_xnxq=${semester}&tokenPriFlag=yx&_t=${Date.now()}`);
-  assertNotDenied(s2, check3);
-  const selected = parseXkSelectedFull(check3).find((row2) => row2.code === opts.code && normSeq(row2.seq) === normSeq(opts.seq));
-  return selected?.zy === opts.zy ? { ok: true, msg: `\u5FD7\u613F\u5DF2\u8C03\u6574\u4E3A\u7B2C ${opts.zy} \u5FD7\u613F`, where: "selected" } : { ok: false, msg: "\u5FD7\u613F\u8C03\u6574\u7ED3\u679C\u672A\u786E\u8BA4\uFF0C\u8BF7\u5237\u65B0\u5DF2\u9009\u8BFE\u7A0B", where: "none" };
+  if (result2 && !result2.ok) return result2;
+  let observed = current.zy;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await sleep(500);
+    const check3 = await proxyZhjwxkApi(s2, entry, `/xkBks.vxkBksXkbBs.do?m=yxSearchTab&p_xnxq=${semester}&tokenPriFlag=yx&_t=${Date.now()}`);
+    assertNotDenied(s2, check3);
+    const selected = parseXkSelectedFull(check3).find((row2) => row2.code === opts.code && normSeq(row2.seq) === normSeq(opts.seq));
+    if (selected?.zy === opts.zy && !selected.priorityVolunteer) {
+      return { ok: true, msg: `\u5FD7\u613F\u5DF2\u8C03\u6574\u4E3A\u7B2C ${opts.zy} \u5FD7\u613F`, where: "selected" };
+    }
+    if (selected?.zy) observed = selected.zy;
+  }
+  return { ok: false, msg: observed ? `\u5FD7\u613F\u8C03\u6574\u672A\u786E\u8BA4\uFF0C\u6559\u52A1\u5F53\u524D\u663E\u793A\u7B2C ${observed} \u5FD7\u613F` : "\u5FD7\u613F\u8C03\u6574\u7ED3\u679C\u672A\u786E\u8BA4\uFF0C\u8BF7\u5237\u65B0\u5DF2\u9009\u8BFE\u7A0B", where: "none" };
 }
 function parseXkSelectedFull(html3) {
   const headers = xkHeaderCells(html3);
@@ -146683,15 +146696,18 @@ function parseXkSelectedFull(html3) {
     const input = [...row2.matchAll(/<input\b[^>]*>/gi)].find((m2) => /\bname\s*=\s*["']p_del_id["']/i.test(m2[0]))?.[0] ?? "";
     const val2 = /\bvalue\s*=\s*["']([^"']*)["']/i.exec(input)?.[1] ?? "";
     const parts = val2.split(";");
-    const code = parts[1] ?? "";
-    const seq = parts[2] ?? "";
-    if (!code) continue;
     const tds = tdsOf(row2);
     const cell = (i) => (tds[i] ?? "").replace(/\s+/g, " ").trim();
     const field = (key, fallback) => {
       const index2 = hasHeaders ? xkColumnIndex(headers, key) : -1;
       return index2 >= 0 ? cell(index2) : fallback;
     };
+    const withdrawLocked = /不可退(?:课|选)?|(?:cannot|may not|not allowed to) (?:be )?(?:drop|withdraw)|^(?:locked|non[- ]?withdrawable)$/i.test(cell(0));
+    const lockedCode = withdrawLocked ? field("code", cell(3)) : "";
+    const lockedSeq = withdrawLocked ? field("seq", cell(5)) : "";
+    const code = parts[1] || (/^[A-Za-z0-9]{5,}$/.test(lockedCode) ? lockedCode : "");
+    const seq = parts[2] || (/^\d+$/.test(lockedSeq) ? lockedSeq : "");
+    if (!code || !seq) continue;
     const info = zyMap[`${code}_${seq}`] ?? { zy: 0, typeCode: "", typeLabel: "" };
     const priority = field("volunteer", cell(2));
     const typeLabel = field("type", cell(1) || info.typeLabel);
@@ -146711,7 +146727,8 @@ function parseXkSelectedFull(html3) {
       typeLabel: isSports ? "\u4F53\u80B2" : typeLabel,
       zy: priorityVolunteer ? 0 : priorityValue || info.zy,
       typeCode: isSports ? "ty" : priorityVolunteer ? "007" : info.typeCode || (/必修|^required$/i.test(typeLabel) ? "006" : /限选|^(?:restricted|limited) elective$/i.test(typeLabel) ? "008" : /任选|^(?:free |optional )?elective$/i.test(typeLabel) ? "007" : ""),
-      ...priorityVolunteer ? { priorityVolunteer } : {}
+      ...priorityVolunteer ? { priorityVolunteer } : {},
+      ...withdrawLocked ? { withdrawLocked } : {}
     });
   }
   return out;
@@ -147657,8 +147674,7 @@ var InfoClient = class _InfoClient {
   }
   /** 课表（先漫游教务，再取 JSONP；字段对照 thu-info-lib parseJSON：nq/nr/dd/fl/kssj/jssj） */
   async getSchedule(startDate, endDate) {
-    return this.#withRenew(async () => {
-      await this.#ensureZhjw();
+    const read2 = async () => {
       const text5 = await this.#withTimeout(
         this.#http.text(ZHJW_SCHEDULE_JSONP(compactDate(startDate), compactDate(endDate))),
         2e4,
@@ -147674,7 +147690,7 @@ var InfoClient = class _InfoClient {
         throw new Error(`\u8BFE\u8868\u63A5\u53E3\u8FD4\u56DE\u975E JSON\uFF08\u524D80\u5B57\uFF1A${text5.replace(/\s+/g, " ").slice(0, 80)}\uFF09`);
       }
       if (!Array.isArray(list2)) return [];
-      const entries2 = list2.map((raw) => {
+      const entries3 = list2.map((raw) => {
         const d = raw;
         const jc = String(d.JC ?? d.jc ?? "");
         const [startSection, endSection] = jc.split("-").map((n) => Number(n));
@@ -147699,9 +147715,21 @@ var InfoClient = class _InfoClient {
           raw: d
         };
       });
-      if (entries2.length > 0) return entries2;
-      return this.#crScheduleFallback(startDate, endDate);
-    });
+      return entries3;
+    };
+    let entries2;
+    try {
+      entries2 = await read2();
+    } catch (error4) {
+      if (!(error4 instanceof AuthRequiredError)) throw error4;
+      entries2 = await this.#withRenew(async () => {
+        this.#zhjwRoamed = false;
+        await this.#ensureZhjw();
+        return read2();
+      });
+    }
+    if (entries2.length > 0) return entries2;
+    return this.#crScheduleFallback(startDate, endDate);
   }
   /** zhjwxk 会话（CR 一级课表兜底用）：HttpClient 共享 jar + 内存凭据；
    *  按用户名缓存实例（zhjwxk ensure 的 60s 热缓存按对象身份建 WeakMap 键） */
@@ -197362,10 +197390,11 @@ var FALLBACK_MODELS = [
 function createMadModelBroker(runtime) {
   let cachedToken = null;
   let inflight = null;
+  let credentialAttempt;
   let cachedModels = null;
   function activeToken() {
     if (!cachedToken) return null;
-    if (cachedToken.epoch !== runtime.epoch() || cachedToken.username !== runtime.session.username || !runtime.status().authenticated || cachedToken.expiresAt - Date.now() <= RENEW_MARGIN_MS) {
+    if (cachedToken.epoch !== runtime.epoch() || cachedToken.username !== runtime.session.username || !runtime.status().authenticated || cachedToken.expiresAt <= Date.now()) {
       cachedToken = null;
       return null;
     }
@@ -197495,62 +197524,95 @@ function createMadModelBroker(runtime) {
     }
     return null;
   }
-  async function ensureToken(force = false, signal) {
-    if (!force) {
-      const hit = activeToken();
-      if (hit) return hit;
-    }
-    if (!runtime.status().authenticated || !runtime.session.username) {
-      throw makeErr("SCHOOL_SESSION_REQUIRED", "OneTHU \u6821\u56ED\u4F1A\u8BDD\u672A\u767B\u5F55");
-    }
-    if (inflight) return inflight;
+  async function ensureToken(force = false, callerSignal) {
+    callerSignal?.throwIfAborted();
+    const hit = force ? null : activeToken();
+    if (hit && hit.expiresAt - Date.now() > RENEW_MARGIN_MS) return hit;
     const expectedEpoch = runtime.epoch();
     const expectedUser = runtime.session.username;
-    inflight = (async () => {
-      let exchanged = await exchangeTicket(null, signal);
-      let stage = "direct-check";
-      if (!exchanged) {
-        const ticketPortal = await fetchPortalTicket(signal);
-        if (ticketPortal) {
-          stage = "portal-roam";
-          exchanged = await exchangeTicket(ticketPortal, signal);
-        }
+    if (!runtime.status().authenticated || !expectedUser) {
+      throw makeErr("SCHOOL_SESSION_REQUIRED", "OneTHU \u6821\u56ED\u4F1A\u8BDD\u672A\u767B\u5F55");
+    }
+    if (inflight?.epoch !== expectedEpoch || inflight.user !== expectedUser) {
+      const promise = renewToken(expectedEpoch, expectedUser, AbortSignal.timeout(16e3));
+      const renewal = { epoch: expectedEpoch, user: expectedUser, promise };
+      inflight = renewal;
+      void promise.finally(() => {
+        if (inflight === renewal) inflight = null;
+      }).catch(() => void 0);
+    }
+    try {
+      const token2 = await inflight.promise;
+      callerSignal?.throwIfAborted();
+      return token2;
+    } catch (error4) {
+      callerSignal?.throwIfAborted();
+      const fallback = hit && activeToken() === hit ? hit : null;
+      if (fallback) return fallback;
+      throw error4;
+    }
+  }
+  async function renewToken(expectedEpoch, expectedUser, signal) {
+    let exchanged = await exchangeTicket(null, signal);
+    let stage = "direct-check";
+    if (!exchanged) {
+      const ticketPortal = await fetchPortalTicket(signal);
+      if (ticketPortal) {
+        stage = "portal-roam";
+        exchanged = await exchangeTicket(ticketPortal, signal);
       }
-      if (!exchanged) {
-        const ticketDirect = await fetchSsoTicket(runtime.fetchCampusDirect, SSO_FORM, signal).catch(() => null);
-        if (ticketDirect) {
-          stage = "sso-direct";
-          exchanged = await exchangeTicket(ticketDirect, signal);
-        }
+    }
+    if (!exchanged) {
+      const ticketDirect = await fetchSsoTicket(runtime.fetchCampusDirect, SSO_FORM, signal).catch(() => null);
+      if (ticketDirect) {
+        stage = "sso-direct";
+        exchanged = await exchangeTicket(ticketDirect, signal);
       }
-      if (!exchanged) {
-        const ticketVpn = await fetchSsoTicket(runtime.fetch, webvpnWrap(SSO_FORM), signal).catch(() => null);
-        if (ticketVpn) {
-          stage = "sso-webvpn";
-          exchanged = await exchangeTicket(ticketVpn, signal);
-        }
+    }
+    if (!exchanged) {
+      const ticketVpn = await fetchSsoTicket(runtime.fetch, webvpnWrap(SSO_FORM), signal).catch(() => null);
+      if (ticketVpn) {
+        stage = "sso-webvpn";
+        exchanged = await exchangeTicket(ticketVpn, signal);
       }
+    }
+    runtime.assertCurrent(expectedEpoch);
+    if (runtime.session.username !== expectedUser || !runtime.status().authenticated) {
+      throw makeErr("AUTH_SESSION_CHANGED", "\u6821\u56ED\u8D26\u53F7\u4F1A\u8BDD\u5DF2\u5207\u6362");
+    }
+    if (!exchanged && !signal.aborted && runtime.info.hasIdCredentials() && !(credentialAttempt?.epoch === expectedEpoch && Date.now() - credentialAttempt.at < 6e4)) {
+      credentialAttempt = { epoch: expectedEpoch, at: Date.now() };
+      stage = "sso-renew";
+      const capture = { ticket: null };
+      await runtime.info.ensureDirectIdLogin(SSO_FORM, { consumeDirect: async (raw) => {
+        signal.throwIfAborted();
+        runtime.assertCurrent(expectedEpoch);
+        const callback = new URL(decodeUrl(raw) || raw, SSO_FORM);
+        if (callback.origin !== SITE2 || callback.pathname !== "/authLogin" || callback.username || callback.password || callback.hash) return false;
+        capture.ticket = callback.searchParams.get("ticket");
+        return Boolean(capture.ticket);
+      } }).catch(() => false);
+      signal.throwIfAborted();
       runtime.assertCurrent(expectedEpoch);
-      if (runtime.session.username !== expectedUser) {
-        throw makeErr("AUTH_SESSION_CHANGED", "\u6821\u56ED\u8D26\u53F7\u4F1A\u8BDD\u5DF2\u5207\u6362");
-      }
-      if (!exchanged) {
-        throw makeErr("MADMODEL_AUTH_REQUIRED", `\u672A\u80FD\u81EA\u52A8\u6362\u53D6 MadModel \u51ED\u8BC1\uFF08\u6700\u540E\u5C1D\u8BD5 ${stage}\uFF09\uFF0C\u53EF\u80FD\u9700\u8981\u5237\u65B0 info/id \u7EDF\u4E00\u8BA4\u8BC1\u4F1A\u8BDD`);
-      }
-      const entry = {
-        epoch: expectedEpoch,
-        username: expectedUser,
-        token: exchanged.token,
-        base: exchanged.base,
-        viaTunnel: exchanged.viaTunnel,
-        expiresAt: jwtExpiresAt(exchanged.token)
-      };
-      cachedToken = entry;
-      return entry;
-    })().finally(() => {
-      inflight = null;
-    });
-    return inflight;
+      if (capture.ticket) exchanged = await exchangeTicket(capture.ticket, signal);
+    }
+    runtime.assertCurrent(expectedEpoch);
+    if (runtime.session.username !== expectedUser || !runtime.status().authenticated) {
+      throw makeErr("AUTH_SESSION_CHANGED", "\u6821\u56ED\u8D26\u53F7\u4F1A\u8BDD\u5DF2\u5207\u6362");
+    }
+    if (!exchanged) {
+      throw makeErr("MADMODEL_AUTH_REQUIRED", `\u672A\u80FD\u81EA\u52A8\u6362\u53D6 MadModel \u51ED\u8BC1\uFF08\u6700\u540E\u5C1D\u8BD5 ${stage}\uFF09\uFF0C\u53EF\u80FD\u9700\u8981\u5237\u65B0 info/id \u7EDF\u4E00\u8BA4\u8BC1\u4F1A\u8BDD`);
+    }
+    const entry = {
+      epoch: expectedEpoch,
+      username: expectedUser,
+      token: exchanged.token,
+      base: exchanged.base,
+      viaTunnel: exchanged.viaTunnel,
+      expiresAt: jwtExpiresAt(exchanged.token)
+    };
+    cachedToken = entry;
+    return entry;
   }
   async function status(verify2 = false, signal) {
     const models = await listModels(verify2, signal);

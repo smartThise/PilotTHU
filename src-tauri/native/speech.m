@@ -1,6 +1,7 @@
-// macOS speech recognition adapted from the open-source OneTHU capsule.
+// Apple speech recognition adapted from the open-source OneTHU capsule.
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
+#import <TargetConditionals.h>
 
 static NSMutableString *g_text = nil;
 static SFSpeechRecognizer *g_rec = nil;
@@ -16,23 +17,14 @@ int pilotthu_speech_supported(void) {
     return 0;
 }
 
-/** 从工作线程等待系统授权，主线程继续服务窗口。 */
-static BOOL waitSpeechAuth(void) {
-    SFSpeechRecognizerAuthorizationStatus st = SFSpeechRecognizer.authorizationStatus;
-    if (st == SFSpeechRecognizerAuthorizationStatusDenied || st == SFSpeechRecognizerAuthorizationStatusRestricted) return NO;
-    if (st == SFSpeechRecognizerAuthorizationStatusAuthorized) return YES;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus s) { (void)s; dispatch_semaphore_signal(done); }];
-    });
-    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
-    return SFSpeechRecognizer.authorizationStatus == SFSpeechRecognizerAuthorizationStatusAuthorized;
-}
-
+// 1 already granted, 2 newly granted, 3 awaiting a decision, 0 speech denied, -1 microphone denied.
 int pilotthu_speech_authorize(void) {
-    if (!waitSpeechAuth()) return 0;
-    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-    if (status == AVAuthorizationStatusNotDetermined) {
+    AVAuthorizationStatus microphone = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    SFSpeechRecognizerAuthorizationStatus speech = SFSpeechRecognizer.authorizationStatus;
+    if (microphone == AVAuthorizationStatusDenied || microphone == AVAuthorizationStatusRestricted) return -1;
+    if (speech == SFSpeechRecognizerAuthorizationStatusDenied || speech == SFSpeechRecognizerAuthorizationStatusRestricted) return 0;
+    BOOL prompted = microphone == AVAuthorizationStatusNotDetermined || speech == SFSpeechRecognizerAuthorizationStatusNotDetermined;
+    if (microphone == AVAuthorizationStatusNotDetermined) {
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_main_queue(), ^{
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
@@ -40,20 +32,33 @@ int pilotthu_speech_authorize(void) {
                 dispatch_semaphore_signal(done);
             }];
         });
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
-        status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC));
+        microphone = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     }
-    return status == AVAuthorizationStatusAuthorized ? 1 : -1;
+    if (microphone != AVAuthorizationStatusAuthorized) return microphone == AVAuthorizationStatusNotDetermined ? 3 : -1;
+    if (speech == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
+                (void)status;
+                dispatch_semaphore_signal(done);
+            }];
+        });
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC));
+        speech = SFSpeechRecognizer.authorizationStatus;
+    }
+    if (speech != SFSpeechRecognizerAuthorizationStatusAuthorized) return speech == SFSpeechRecognizerAuthorizationStatusNotDetermined ? 3 : 0;
+    return prompted ? 2 : 1;
 }
 
 /** 开始一次识别会话（重复调用先停旧的）。返回：1 成功 0 无权限 -1 引擎/模型失败 */
-int pilotthu_speech_start(void) {
+int pilotthu_speech_start(const char *language) {
     if (@available(macOS 10.15, *)) {
         pilotthu_speech_stop();
         if (SFSpeechRecognizer.authorizationStatus != SFSpeechRecognizerAuthorizationStatusAuthorized ||
             [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) return 0;
 
-        SFSpeechRecognizer *rec = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"zh-CN"]];
+        SFSpeechRecognizer *rec = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:language ? [NSString stringWithUTF8String:language] : @"zh-CN"]];
         if (!rec) return -1; // 无中文语音模型（离线未下载/无网络）
         g_rec = rec;
         NSMutableString *text = [NSMutableString new];
@@ -62,10 +67,18 @@ int pilotthu_speech_start(void) {
         g_req.shouldReportPartialResults = YES;
         SFSpeechAudioBufferRecognitionRequest *request = g_req;
 
+#if TARGET_OS_IOS
+        AVAudioSession *audioSession = AVAudioSession.sharedInstance;
+        if (![audioSession setCategory:AVAudioSessionCategoryRecord mode:AVAudioSessionModeMeasurement options:0 error:nil] ||
+            ![audioSession setActive:YES error:nil]) {
+            pilotthu_speech_stop();
+            return -1;
+        }
+#endif
         AVAudioEngine *engine = [[AVAudioEngine alloc] init];
         AVAudioInputNode *input = [engine inputNode];
         AVAudioFormat *fmt = [input outputFormatForBus:0];
-        if (!fmt.channelCount || fmt.sampleRate <= 0) return -1;
+        if (!fmt.channelCount || fmt.sampleRate <= 0) { pilotthu_speech_stop(); return -1; }
         [input installTapOnBus:0 bufferSize:4096 format:fmt block:^(AVAudioPCMBuffer *b, AVAudioTime *when) {
             (void)when;
             [request appendAudioPCMBuffer:b];
@@ -85,7 +98,8 @@ int pilotthu_speech_start(void) {
         NSError *err = nil;
         if (![engine startAndReturnError:&err]) {
             [input removeTapOnBus:0];
-            g_rec = nil; g_text = nil; g_req = nil;
+            pilotthu_speech_stop();
+            g_text = nil;
             return -1;
         }
         g_engine = engine;
@@ -114,5 +128,8 @@ void pilotthu_speech_stop(void) {
         }
         if (g_req != nil) [g_req endAudio]; // 尽快产出最终结果
         g_engine = nil; g_req = nil; g_rec = nil;
+#if TARGET_OS_IOS
+        [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+#endif
     }
 }

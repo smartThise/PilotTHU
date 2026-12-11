@@ -11,7 +11,7 @@ export type EverydayIntent =
   | { kind: "read"; view: ReadKind; query: string; date?: string; endDate?: string; next?: boolean; keyword?: string;
       nextDays?: number; period?: number; classesOnly?: boolean; upcoming?: boolean; courseTopic?: string;
       building?: string; room?: string; floor?: number; after?: CalendarFollowUp; actions?: CampusIntent[] }
-  | { kind: "calendar"; title: string; date: string; start: string; end: string; location: string; allDay: boolean }
+  | { kind: "calendar"; title: string; date: string; start: string; end: string; location: string; allDay: boolean; publishedHours?: boolean }
   | { kind: "mail"; to: string; subject: string; body: string }
   | { kind: "navigate"; view: "rooms" | "spaces" | "sports" | "visit" | "cloud" | "xk"; date?: string; query: string };
 
@@ -21,6 +21,7 @@ const UNCERTAIN_WRITE = /怎么|如何|能不能|能否|可以吗|可不可以|h
 const ASK = /看|查|还有|什么时候|几点|多久|哪些|有啥|有课|多少|是啥|是什么|哪天|有没有|\b(?:show|check|find|list|my|what|when)\b/i;
 const NAV = /预约|约(?:个|一下|明天|今天)|预定|预订|订场|订一个|选个|打开|有没有|查|\b(?:reserve|book|open|find)\b/i;
 const INBOX = /邮箱|收件箱|邮件|inbox|email/i;
+const XIAODA_NAMES = /^(?:清小搭(?:智能体)?|清华(?:大学)?智能体(?:平台)?|xiaoda|tsinghua (?:ai )?agents?)$/i;
 const TIME = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/g;
 const DATE = /(?<!\d)(?:(\d{4})[年/-])?(\d{1,2})[月/-](\d{1,2})(?:[日号])?(?!\d)/;
 const TIME_ZH = /(上午|早上|凌晨|中午|下午|晚上|晚间)?\s*([一二两三四五六七八九十]{1,3}|\d{1,2})点(?:(半|一刻|三刻)|(?:([0-5]?\d)分))?/g;
@@ -38,6 +39,15 @@ const RECENT = /最近|近期|接下来|快到期|upcoming|latest|due soon/i;
 const HOMEWORK = /作业|截止|ddl|deadlines?|assignments?|homework/i;
 const CLASSROOM_AVAILABILITY = /空(?:闲|余)?教室|(?:empty|available|free) classroom/i;
 const CALENDAR_REQUEST = /(?:加|建|安排|记入|写进|放进).{0,14}(?:日程|日历)|\b(?:add|create|put|schedule)\b.{0,30}\b(?:calendar|event)\b/i;
+
+export function parseXiaodaEntry(raw: string): { kind: "browse" } | { kind: "ask"; question: string } | null {
+  const text = raw.trim().replace(/^ifgo(?:\s+|\s*[:：]\s*)/i, "").replace(/^我想(?:要)?\s*/, "");
+  const ask = /^(?:问\s*清小搭|ask\s+xiaoda\b)[\s:：，,]*(.*)$/is.exec(text);
+  if (ask) return { kind: "ask", question: ask[1]! };
+  const target = text.normalize("NFKC").replace(/^(?:去\s*)?(?:看看|看一下|查看|打开|进入|浏览|了解(?:一下)?|(?:open|show(?: me)?|browse)\s+)\s*/i, "")
+    .replace(/[.?!。]+$/, "").trim().replace(/\s+/g, " ");
+  return XIAODA_NAMES.test(target) ? { kind: "browse" } : null;
+}
 
 function normalizeCourseTopic(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

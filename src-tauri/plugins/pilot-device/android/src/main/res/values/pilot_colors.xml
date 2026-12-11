@@ -1,0 +1,5 @@
+<resources>
+    <color name="pilot_widget_surface">#F3F5F9</color>
+    <color name="pilot_widget_main">#1B2639</color>
+    <color name="pilot_widget_secondary">#505D72</color>
+</resources>

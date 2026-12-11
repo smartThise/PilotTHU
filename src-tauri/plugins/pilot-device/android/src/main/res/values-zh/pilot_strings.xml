@@ -1,0 +1,19 @@
+<resources>
+    <string name="pilot_preview">演示 · %1$s</string>
+    <string name="pilot_card">校园卡</string>
+    <string name="pilot_ddl">作业 DDL</string>
+    <string name="pilot_ifgo">猜你喜欢 · IFGO</string>
+    <string name="pilot_widget_open">打开 PilotTHU</string>
+    <string name="pilot_connect_card">连接校园卡</string>
+    <string name="pilot_no_due">暂无待交作业</string>
+    <string name="pilot_due_body">未来 48 小时内截止</string>
+    <string name="pilot_test_channel">测试通知</string>
+    <string name="pilot_test_body">本地通知已就绪。</string>
+    <string name="pilot_live">灵动胶囊</string>
+    <string name="pilot_in_progress">正在进行</string>
+    <string name="pilot_upcoming">即将开始</string>
+    <string name="pilot_due_soon">即将截止</string>
+    <plurals name="pilot_due_count">
+        <item quantity="other">%d 个作业即将截止</item>
+    </plurals>
+</resources>

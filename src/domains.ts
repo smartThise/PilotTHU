@@ -420,6 +420,18 @@ export const HUB_CATALOG: HubDescriptor[] = [
     prior: 0.31,
   },
   {
+    id: "thubook",
+    ref: { kind: "hub", id: "thubook", label: "THUBook" },
+    label: "THUBook",
+    sublabel: "清华手册",
+    description: "浏览清华手册、校园设施、校内生活与新生词典",
+    path: "校园 › THUBook",
+    group: "校园",
+    keywords: ["THUBook", "清华手册", "THU手册", "校园手册", "新生词典", "campus handbook"],
+    pinyin: "qhsc",
+    prior: 0.36,
+  },
+  {
     id: "xiaoda",
     ref: { kind: "hub", id: "xiaoda", label: "清小搭" },
     label: "清小搭",
@@ -927,7 +939,6 @@ function hubAllManifest(data: PilotData, ui: DomainUiState): AtomManifest {
         defaultFolded: true,
         rows: [
           { key: "洗衣机 / 访客 / 阳光长跑", value: "洗衣机与入校预约已内置；阳光长跑暂未开放只读接口" },
-          { key: "THUBook / 插件市场", value: "依赖桌面端 WebView 抓取与本地插件运行时" },
           { key: "写操作（提交/充值/预约/发信）", value: "浏览器桥严格只读拦截，写入请在桌面端或 CLI 确认执行" },
           { key: "OH / 清小搭助手", value: "已按 PilotTHU 设定移除，由轻量决策系统接管入口与排布" },
         ],
@@ -2882,7 +2893,7 @@ export function domainManifest(ref: EntityRef, data: PilotData, store: DomainSto
     if (ref.id === "courses") return hubCoursesManifest(data, store, ui);
     if (ref.id === "learn_files" || ref.id === "learn_notices") return hubLearnItemsManifest(ref, data, ui);
     if (ref.id === "cloud_repos") return hubCloudReposManifest(data);
-    if (ref.id === "trace" || ref.id === "deadlines" || ref.id === "settings" || ref.id === "ops" || ["bookings", "venue", "services", "visit", "xiaoda"].includes(ref.id) || (ref.id === "washer" && data.source === "real")) {
+    if (ref.id === "trace" || ref.id === "deadlines" || ref.id === "settings" || ref.id === "ops" || ["bookings", "venue", "services", "visit", "xiaoda", "thubook"].includes(ref.id) || (ref.id === "washer" && data.source === "real")) {
       return {
         entity: ref,
         stateBucket: "active",

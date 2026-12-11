@@ -82,6 +82,9 @@
 }
 .ifgo-action-results button { cursor: pointer; }
 .ifgo-action-results small { font-size: 12px; color: var(--pt-ink-soft); }
+.ifgo-washer-section + .ifgo-washer-section { border-top: 1px solid var(--pt-line); padding-top: .6rem; }
+.ifgo-washer-section h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.ifgo-washer-section .pilot-tool { margin-top: .4rem; }
 .ifgo-action-results a { color: var(--pt-ink-soft); font-size: 12px; }
 .ifgo-classroom-week {
   width: 100%;
