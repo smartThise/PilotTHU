@@ -4,6 +4,13 @@ set -euo pipefail
 apk=${1:?Pass the signed APK}
 output=${2:?Pass a directory for startup diagnostics}
 package=app.pilotthu.client
+if [ "$#" -eq 3 ]; then
+  if bash "$0" "$3" "$output/original"; then
+    echo 'The original APK opened in this emulator'
+  fi
+  adb shell am force-stop "$package"
+  output="$output/updated"
+fi
 mkdir -p "$output"
 save_diagnostics() {
   adb logcat -d -t 2500 > "$output/logcat.txt" || true

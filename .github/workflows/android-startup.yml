@@ -97,12 +97,10 @@ jobs:
           disable-animations: true
           script: |
             adb shell getprop ro.product.cpu.abilist
-            if bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-original.apk" "$RUNNER_TEMP/pilot-startup/original"; then
-              echo 'The original APK opened in this emulator'
-            fi
-            adb shell am force-stop app.pilotthu.client
-            bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup/updated"
-            adb shell dumpsys package app.pilotthu.client | grep -E 'versionCode=2 |primaryCpuAbi=arm64-v8a'
+            bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
+            adb shell dumpsys package app.pilotthu.client > "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep 'versionCode=2 ' "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep 'primaryCpuAbi=arm64-v8a' "$RUNNER_TEMP/pilot-startup/package.txt"
       - name: Save ARM64 startup diagnostics
         if: always()
         uses: actions/upload-artifact@v4
