@@ -1,7 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { PilotApp } from "./PilotApp.tsx";
 import { reportPilotError } from "./diagnostics.ts";
-import { isAndroidRuntime, startAndroidBackend } from "./runtimeBridge.ts";
+import { isAndroidRuntime } from "./runtimeBridge.ts";
+import { startAndroidBackend } from "./androidBackend.ts";
 import { getUiLocale, registerUiEnglish, ui } from "@pilotthu/gui";
 import { UI_ENGLISH } from "./i18n/english.ts";
 import { ONETHU_ENGLISH } from "./i18n/onethuEnglish.ts";
@@ -22,10 +23,18 @@ if (isTauri && /Macintosh|Mac OS X/i.test(ua)) {
 const root = document.getElementById("pilot-root");
 window.addEventListener("error", event => reportPilotError("app.runtime", event.error));
 window.addEventListener("unhandledrejection", event => reportPilotError("app.promise", event.reason));
+function render(container: HTMLElement) {
+  createRoot(container, {
+    onCaughtError: error => reportPilotError("app.render", error),
+    onUncaughtError: error => reportPilotError("app.render", error),
+    onRecoverableError: error => reportPilotError("app.recovery", error),
+  }).render(<PilotApp />);
+}
+
 if (root && isAndroidRuntime() && location.hostname === "tauri.localhost") {
   const start = () => {
     root.textContent = ui("正在启动 PilotTHU…");
-    void startAndroidBackend().catch(error => {
+    void startAndroidBackend().then(() => render(root)).catch(error => {
       reportPilotError("app.android-backend", error);
       root.textContent = ui("校园服务启动失败。");
       const retry = document.createElement("button");
@@ -37,8 +46,4 @@ if (root && isAndroidRuntime() && location.hostname === "tauri.localhost") {
     });
   };
   start();
-} else if (root) createRoot(root, {
-  onCaughtError: error => reportPilotError("app.render", error),
-  onUncaughtError: error => reportPilotError("app.render", error),
-  onRecoverableError: error => reportPilotError("app.recovery", error),
-}).render(<PilotApp />);
+} else if (root) render(root);

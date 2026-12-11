@@ -1,5 +1,5 @@
 import { pilotFetch, reportPilotError } from "./diagnostics.ts";
-import { isAndroidRuntime, saveAndroidFile } from "./runtimeBridge.ts";
+import { CampusDownload } from "./CampusDownload.tsx";
 import { ui } from "@pilotthu/gui";
 import DOMPurify from "dompurify";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -448,8 +448,6 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
   const [slideIdx, setSlideIdx] = useState(0);
   const [mdRaw, setMdRaw] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
 
   const dlHref = downloadUrl || (url.includes("?") ? `${url}&download=1` : `${url}?download=1`);
 
@@ -607,19 +605,9 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
               {copied ? "已复制" : "复制"}
             </button>
           )}
-          {isAndroidRuntime() && dlHref.startsWith("/__pilot/file/") ? <>
-            <button type="button" className="pt-pill pt-pill--sm pfp-dl" disabled={saving} onClick={() => {
-              setSaving(true);
-              setSaveFailed(false);
-              void saveAndroidFile(dlHref, name).catch(error => {
-                setSaveFailed(true);
-                reportPilotError("file.android-save", error);
-              }).finally(() => setSaving(false));
-            }}>{ui("下载")}</button>
-            {saveFailed && <span role="status">{ui("文件保存失败")}</span>}
-          </> : <a className="pt-pill pt-pill--sm pfp-dl" href={dlHref} download={name}>
-            下载
-          </a>}
+          <CampusDownload className="pt-pill pt-pill--sm pfp-dl" href={dlHref} name={name}>
+            {ui("下载")}
+          </CampusDownload>
           {onClose && (
             <button type="button" className="pilot-icon-btn" onClick={onClose} aria-label="关闭预览">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -634,9 +622,9 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
         {content.kind === "loading" && <div className="pfp-state">正在读取文件……</div>}
         {content.kind === "error" && (
           <div className="pfp-state">
-            <a className="pt-pill pt-pill--sm pfp-dl" href={dlHref} download={name}>
-              尝试下载原文件
-            </a>
+            <CampusDownload className="pt-pill pt-pill--sm pfp-dl" href={dlHref} name={name}>
+              {ui("尝试下载原文件")}
+            </CampusDownload>
           </div>
         )}
         {content.kind === "pdf" && <PdfCanvasViewer bytes={content.bytes} />}
@@ -765,9 +753,9 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
         {content.kind === "binary" && (
           <div className="pfp-state">
             <div>该格式暂不支持直接内联预览（{content.mime}, {fmtBytes(content.size)}）</div>
-            <a className="pt-btn" href={dlHref} download={name} style={{ textDecoration: "none" }}>
-              下载到本地打开
-            </a>
+            <CampusDownload className="pt-btn" href={dlHref} name={name} style={{ textDecoration: "none" }}>
+              {ui("下载到本地打开")}
+            </CampusDownload>
           </div>
         )}
       </div>

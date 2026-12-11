@@ -1,3 +1,4 @@
+import { pilotFetch } from "./diagnostics.ts";
 import { formatCampusDateTime, ui } from "@pilotthu/gui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { campusDate, shiftCampusDate } from "./campusAgenda.ts";
@@ -52,12 +53,27 @@ export interface BookingProps {
 
 function LibraryMap({ area, kind, label }: { area: number; kind: "floor" | "seat-free"; label: string }) {
   const [expanded, setExpanded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [map, setMap] = useState<"failed" | string | null>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    const abort = new AbortController();
+    let image: string | undefined;
+    setMap(null);
+    void pilotFetch(`/__pilot/library/map?area=${area}&kind=${kind}`, { signal: abort.signal })
+      .then(response => {
+        if (!response.ok) throw new Error("LIBRARY_MAP_UNAVAILABLE");
+        return response.blob();
+      }).then(blob => {
+        if (abort.signal.aborted) return;
+        image = URL.createObjectURL(blob);
+        setMap(image);
+      }).catch(() => { if (!abort.signal.aborted) setMap("failed"); });
+    return () => { abort.abort(); if (image) URL.revokeObjectURL(image); };
+  }, [area, kind, expanded]);
   return <details onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>{ui(label)}</summary>
-    {expanded && (failed
-      ? <p className="pr-note">{ui("暂无校方分布图")}</p>
-      : <img src={`/__pilot/library/map?area=${area}&kind=${kind}`} alt={ui(label)} onError={() => setFailed(true)} />)}
+    {expanded && (map === "failed" ? <p className="pr-note">{ui("暂无校方分布图")}</p>
+      : map ? <img src={map} alt={ui(label)} onError={() => setMap("failed")} /> : null)}
   </details>;
 }
 

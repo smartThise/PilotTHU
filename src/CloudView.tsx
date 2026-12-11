@@ -1,3 +1,4 @@
+import { CampusDownload } from "./CampusDownload.tsx";
 import { ui } from "@pilotthu/gui";
 import { callBridgeResult } from "./realData.ts";
 import { pilotFetch } from "./diagnostics.ts";
@@ -404,9 +405,9 @@ export function PilotCloudView({
                           <button type="button" className="pilot-tool" onClick={() => openEntry(e)}>
                             {ui("预览")}
                           </button>
-                          <a className="pilot-tool" href={dlHref} download={e.name} style={{ textDecoration: "none" }}>
+                          <CampusDownload className="pilot-tool" href={dlHref} name={e.name} style={{ textDecoration: "none" }}>
                             {ui("下载")}
-                          </a>
+                          </CampusDownload>
                         </>
                       )}
                       <button type="button" className="pilot-tool" disabled={busyOp} onClick={() => void handleShare(e)}>

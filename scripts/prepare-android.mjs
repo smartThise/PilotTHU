@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const project = new URL("../src-tauri/gen/android/", import.meta.url);
 const resources = new URL("app/src/main/res/", project);
@@ -73,4 +73,14 @@ const propertiesFile = new URL("gradle.properties", project);
 const properties = await readFile(propertiesFile, "utf8");
 if (!/^android\.useAndroidX=true$/m.test(properties)) {
   await writeFile(propertiesFile, properties.replace(/^android\.useAndroidX=.*\r?\n?/gm, "").trimEnd() + "\nandroid.useAndroidX=true\n");
+}
+
+
+// Remove generated r5 inputs when reusing an existing Android checkout.
+await rm(new URL("app/src/main/assets/pilot_runtime/", project), { recursive: true, force: true });
+await rm(new URL("app/src/main/assets/pilot_notices/", project), { recursive: true, force: true });
+for (const abi of ["arm64-v8a", "x86_64"]) {
+  for (const file of ["libnode.so", "libpilot_node.so", "libc++_shared.so"]) {
+    await rm(new URL(`app/src/main/jniLibs/${abi}/${file}`, project), { force: true });
+  }
 }

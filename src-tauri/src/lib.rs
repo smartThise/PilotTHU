@@ -1,3 +1,16 @@
+#[cfg(target_os = "android")]
+mod android_runtime;
+#[cfg(not(target_os = "android"))]
+mod android_runtime {
+    macro_rules! unavailable {
+        ($($name:ident),+) => {$(
+            #[tauri::command]
+            pub fn $name() -> Result<(), &'static str> { Err("ANDROID_RUNTIME_UNAVAILABLE") }
+        )+};
+    }
+    unavailable!(pilot_android_runtime, pilot_android_command_token, pilot_android_command_next,
+        pilot_android_command_reply, pilot_android_http, pilot_android_http_abort, pilot_android_file);
+}
 mod mobile_http;
 mod speech;
 mod device_permissions;
@@ -24,7 +37,7 @@ fn pilot_platform_info() -> PlatformInfo {
     PlatformInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        backend_mode: if cfg!(any(desktop, target_os = "android")) { "sidecar" } else { "native-mobile" },
+        backend_mode: if cfg!(desktop) { "sidecar" } else { "native-mobile" },
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -39,7 +52,7 @@ async fn pilot_service_web(
     #[cfg(target_os = "android")]
     {
         let _ = app;
-        if android_backend_url(&window).is_none() {
+        if android_runtime::require_app(&window).is_err() {
             return Err("SERVICE_WEB_UNAUTHORIZED".into());
         }
         #[derive(serde::Deserialize)]
@@ -154,7 +167,7 @@ fn pilot_data_dir(app: &tauri::App) -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join("PilotTHU"))
 }
 
-#[cfg(any(desktop, target_os = "android"))]
+#[cfg(desktop)]
 mod sidecar {
     use serde::Deserialize;
     use std::io::{BufRead, BufReader};
@@ -399,9 +412,7 @@ mod sidecar {
             }
         });
 
-        // The Android runtime can need longer on its first launch, especially
-        // when ARM libraries are translated by the system.
-        let ready_timeout = if cfg!(target_os = "android") { 60 } else { 20 };
+        let ready_timeout = 20;
         match rx.recv_timeout(Duration::from_secs(ready_timeout)) {
             Ok(Ok(info)) => Ok((child, info)),
             Ok(Err(msg)) => {
@@ -439,99 +450,34 @@ mod sidecar {
     }
 }
 
-#[cfg(target_os = "android")]
-struct AndroidBackend {
-    port: std::sync::Arc<std::sync::atomic::AtomicU16>,
-    startup: tokio::sync::Mutex<()>,
-    data_dir: PathBuf,
-}
-
-#[cfg(target_os = "android")]
-fn android_backend_url(window: &tauri::WebviewWindow) -> Option<url::Url> {
-    let current = window.url().ok()?;
-    let state = window.state::<AndroidBackend>();
-    let port = state.port.load(std::sync::atomic::Ordering::Acquire);
-    (window.label() == "main" && port != 0 && current.scheme() == "http" &&
-        current.host_str() == Some("127.0.0.1") && current.port() == Some(port)).then_some(current)
-}
-
 #[tauri::command]
-async fn pilot_save_android_file(
-    window: tauri::WebviewWindow,
-    path: String,
-    name: String,
-) -> Result<bool, String> {
+async fn pilot_save_android_file(window: tauri::WebviewWindow, path: String, name: String) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        let base = android_backend_url(&window).ok_or("ANDROID_FILE_ACCESS_DENIED")?;
-        let target = base.join(&path).map_err(|_| "ANDROID_FILE_URL_INVALID")?;
-        if target.origin() != base.origin() || !target.path().starts_with("/__pilot/file/") {
-            return Err("ANDROID_FILE_URL_INVALID".into());
-        }
+        android_runtime::require_app(&window)?;
+        let state = window.state::<android_runtime::AndroidRuntime>();
+        let file = state.download_path(&path)?;
         #[derive(serde::Deserialize)]
         struct Reply { value: bool }
         let result: Reply = tauri_plugin_pilot_device::call(
-            &window, "saveBackendFile", serde_json::json!({ "url": target.as_str(), "name": name }),
+            &window, "saveBackendFile", serde_json::json!({ "path": file, "name": name }),
         ).await.map_err(|_| "ANDROID_FILE_SAVE_FAILED".to_string())?;
         Ok(result.value)
     }
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = (window, path, name);
-        Err("ANDROID_FILE_UNAVAILABLE".into())
-    }
+    { let _ = (window, path, name); Err("ANDROID_FILE_UNAVAILABLE".into()) }
 }
 
 #[tauri::command]
-async fn pilot_start_android_backend(window: tauri::WebviewWindow) -> Result<(), String> {
+async fn pilot_android_mail(window: tauri::WebviewWindow, action: String, data: serde_json::Value) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
-        use std::sync::atomic::Ordering;
-        if window.label() != "main" || window.url().ok().and_then(|url| url.host_str().map(str::to_owned)).as_deref() != Some("tauri.localhost") {
-            return Err("ANDROID_BACKEND_START_DENIED".into());
-        }
-        let state = window.state::<AndroidBackend>();
-        let _startup = state.startup.lock().await;
-        if state.port.load(Ordering::Acquire) != 0 {
-            return Ok(());
-        }
-        #[derive(serde::Deserialize)]
-        struct Prepared {
-            node: PathBuf,
-            runtime: PathBuf,
-        }
-        let prepared: Prepared = tauri_plugin_pilot_device::call(&window, "prepareBackend", serde_json::json!({}))
-            .await.map_err(|_| "ANDROID_BACKEND_PREPARE_FAILED".to_string())?;
-        let data_dir = state.data_dir.clone();
-        let (child, ready) = tauri::async_runtime::spawn_blocking(move || {
-            sidecar::spawn_backend_from(&prepared.node, &prepared.runtime.join("server/index.mjs"),
-                &prepared.runtime.join("dist"), &data_dir, false)
-        }).await.map_err(|_| "ANDROID_BACKEND_START_FAILED".to_string())?
-            .map_err(|error| {
-                eprintln!("PilotTHU Android backend: {error}");
-                error
-            })?;
-        let process = window.state::<sidecar::SidecarState>();
-        if let Ok(mut active) = process.0.lock() {
-            *active = Some(child);
-        } else {
-            return Err("ANDROID_BACKEND_START_FAILED".into());
-        }
-        let boot = format!("http://127.0.0.1:{}/__pilot/boot?nonce={}", ready.port, ready.nonce);
-        state.port.store(ready.port, Ordering::Release);
-        let boot_url = url::Url::parse(&boot).map_err(|_| "ANDROID_BACKEND_START_FAILED")?;
-        if window.navigate(boot_url).is_err() {
-            state.port.store(0, Ordering::Release);
-            process.stop();
-            return Err("ANDROID_BACKEND_START_FAILED".into());
-        }
-        Ok(())
+        android_runtime::require_app(&window)?;
+        tauri_plugin_pilot_device::call(&window, "campusMail", serde_json::json!({ "action": action, "data": data }))
+            .await.map_err(|_| "MAIL_REQUEST_FAILED".to_string())
     }
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = window;
-        Err("ANDROID_BACKEND_UNAVAILABLE".into())
-    }
+    { let _ = (window, action, data); Err("ANDROID_MAIL_UNAVAILABLE".into()) }
 }
 
 fn is_internal_url(url: &url::Url, desktop_port: Option<u16>) -> bool {
@@ -566,8 +512,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             pilot_platform_info,
-            pilot_start_android_backend,
             pilot_save_android_file,
+            pilot_android_mail,
+            android_runtime::pilot_android_runtime,
+            android_runtime::pilot_android_command_token,
+            android_runtime::pilot_android_command_next,
+            android_runtime::pilot_android_command_reply,
+            android_runtime::pilot_android_http,
+            android_runtime::pilot_android_http_abort,
+            android_runtime::pilot_android_file,
             pilot_service_web,
             mobile_http::pilot_native_fetch,
             mobile_http::pilot_native_clear_session,
@@ -598,17 +551,7 @@ pub fn run() {
             app.manage(MobileHttpBridge::new(&data_dir));
 
             #[cfg(target_os = "android")]
-            let android_port = {
-                use std::sync::{atomic::AtomicU16, Arc, Mutex};
-                let port = Arc::new(AtomicU16::new(0));
-                app.manage(AndroidBackend {
-                    port: port.clone(),
-                    startup: tokio::sync::Mutex::new(()),
-                    data_dir: data_dir.clone(),
-                });
-                app.manage(sidecar::SidecarState(Mutex::new(None)));
-                port
-            };
+            app.manage(android_runtime::AndroidRuntime::new(data_dir.clone()));
 
             #[cfg(desktop)]
             let (initial_url, bound_port) = match sidecar::spawn_backend(app, &data_dir) {
@@ -633,8 +576,6 @@ pub fn run() {
             let nav_handle = app.handle().clone();
             let mut win_builder = WebviewWindowBuilder::new(app, "main", initial_url)
                 .on_navigation(move |url| {
-                    #[cfg(target_os = "android")]
-                    let bound_port = Some(android_port.load(std::sync::atomic::Ordering::Acquire)).filter(|port| *port != 0);
                     if is_internal_url(url, bound_port) {
                         true
                     } else if url.scheme() == "http" || url.scheme() == "https" {
@@ -677,7 +618,7 @@ pub fn run() {
         .expect("error while building PilotTHU application");
 
     app.run(|_app_handle, _event| {
-        #[cfg(any(desktop, target_os = "android"))]
+        #[cfg(desktop)]
         if let tauri::RunEvent::Exit = _event {
             if let Some(state) = _app_handle.try_state::<sidecar::SidecarState>() {
                 state.stop();

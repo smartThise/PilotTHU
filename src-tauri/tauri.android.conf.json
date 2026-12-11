@@ -1,12 +1,12 @@
 {
   "bundle": {
-    "resources": {},
+    "resources": [],
     "android": {
       "minSdkVersion": 26,
-      "versionCode": 5
+      "versionCode": 6
     }
   },
   "build": {
-    "beforeBuildCommand": "pnpm build:web && node scripts/stage-android-backend.mjs"
+    "beforeBuildCommand": "pnpm build:web"
   }
 }

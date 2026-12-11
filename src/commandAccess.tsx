@@ -8,6 +8,8 @@ interface CommandStatus {
   supported: boolean;
   enabled?: boolean;
   traceEnabled?: boolean;
+  endpoint?: string;
+  token?: string | null;
 }
 interface Response<T> { ok?: boolean; value?: T }
 interface TraceState { scope?: string; enabled: boolean; contribution?: unknown }
@@ -141,10 +143,15 @@ export function CommandAccessPanel({ operations, openOperation, signedIn, refres
           <input type="checkbox" role="switch" checked={status.traceEnabled === true} disabled={busy || !signedIn}
             onChange={event => void configure({ traceEnabled: event.target.checked })} />
         </label>
-        <div className="pilot-pref-row">
+        {status.endpoint ? <div className="pilot-pref-row">
+          <div><strong>{ui("本机请求地址")}</strong><small><code>{status.endpoint}</code></small></div>
+          {status.token && <button type="button" className="pilot-tool" onClick={() => {
+            void navigator.clipboard.writeText("Authorization: Bearer " + status.token).catch(() => undefined);
+          }}>{ui("复制访问令牌")}</button>}
+        </div> : <div className="pilot-pref-row">
           <div><strong>{ui("安装终端入口")}</strong><small>{ui("安装 pilotthu，未检测到 OneTHU 时也安装 onethu。")}</small></div>
           <button type="button" className="pilot-tool" disabled={busy} onClick={() => void install()}>{ui("安装")}</button>
-        </div>
+        </div>}
         {installed && <div role="status">
           <p><code>pilotthu</code> · {ui(installed.pilotthu === "installed" ? "可用" : "保留已有入口")}</p>
           <p><code>onethu</code> · {ui(installed.onethu === "installed" ? "可用" : "保留已有入口")}</p>

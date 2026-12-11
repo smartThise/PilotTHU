@@ -57,11 +57,6 @@ jobs:
       - run: pnpm test:server
       - run: pnpm build:web
       - run: pnpm tauri:android:init --ci
-      - name: Prepare the shared campus runtime
-        run: bash scripts/prepare-android-backend.sh "$NATIVE_TARGET"
-        env:
-          NATIVE_TARGET: ${{ inputs.native_target == 'aarch64' && 'aarch64' || 'x86_64' }}
-          PILOT_ANDROID_NODE_CACHE: ${{ runner.temp }}/pilot-android-node
       - run: pnpm tauri:android:build --apk --target "$NATIVE_TARGET" --ci
         env:
           NATIVE_TARGET: ${{ inputs.native_target == 'aarch64' && 'aarch64' || 'x86_64' }}
@@ -76,6 +71,13 @@ jobs:
         run: |
           bt="$ANDROID_HOME/build-tools/36.0.0"
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' -print -quit)
+          python3 - "$apk" <<'PYAPK'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              names = apk.namelist()
+              assert not any(name.endswith(("/libnode.so", "/libpilot_node.so")) for name in names)
+              assert not any(name.startswith(("assets/pilot_runtime/", "assets/server/")) for name in names)
+          PYAPK
           "$bt/aapt2" dump badging "$apk" > "$RUNNER_TEMP/pilot-badging"
           grep -E "launchable-activity: name='app.pilotthu.client.MainActivity'.*icon='[^']+'" "$RUNNER_TEMP/pilot-badging"
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias smoke -storepass smoke-only -keypass smoke-only -keyalg RSA -validity 2 -dname 'CN=PilotTHU Android Smoke Test'
@@ -89,7 +91,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: PILOT_CHECK_LOGIN=1 PILOT_CHECK_SHARED_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-smoke.apk" "$RUNNER_TEMP/pilot-startup"
+          script: PILOT_CHECK_LOGIN=1 PILOT_CHECK_NATIVE_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-smoke.apk" "$RUNNER_TEMP/pilot-startup"
       - name: Save startup diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -106,8 +108,8 @@ jobs:
       - name: Download ARM64 APKs
         run: |
           release=https://github.com/smartThise/PilotTHU/releases/download/v0.0.1
-          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-original.apk" "$release/PilotTHU_0.0.1_android_arm64-r4.apk"
-          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-update.apk" "$release/PilotTHU_0.0.1_android_arm64-r5.apk"
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-original.apk" "$release/PilotTHU_0.0.1_android_arm64-r5.apk"
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/pilot-update.apk" "$release/PilotTHU_0.0.1_android_arm64-r6.apk"
           sha256sum "$RUNNER_TEMP/pilot-original.apk" "$RUNNER_TEMP/pilot-update.apk"
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
@@ -120,9 +122,9 @@ jobs:
           disable-animations: true
           script: |
             adb shell getprop ro.product.cpu.abilist
-            PILOT_CHECK_LOGIN=1 PILOT_CHECK_SHARED_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
+            PILOT_CHECK_LOGIN=1 PILOT_CHECK_NATIVE_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
             adb shell dumpsys package app.pilotthu.client > "$RUNNER_TEMP/pilot-startup/package.txt"
-            grep 'versionCode=5 ' "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep 'versionCode=6 ' "$RUNNER_TEMP/pilot-startup/package.txt"
             grep 'primaryCpuAbi=arm64-v8a' "$RUNNER_TEMP/pilot-startup/package.txt"
       - name: Save ARM64 startup diagnostics
         if: always()

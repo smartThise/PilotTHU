@@ -22,4 +22,6 @@ android {
 dependencies {
     implementation(project(":tauri-android"))
     implementation("androidx.activity:activity:1.10.1")
+    implementation("com.sun.mail:android-mail:1.6.7")
+    implementation("com.sun.mail:android-activation:1.6.7")
 }

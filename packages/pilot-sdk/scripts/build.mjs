@@ -7,6 +7,7 @@
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { CAMPUS_OPERATIONS, VENUE_SSO } from "./campus-operations.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,9 @@ const repoRoot = path.resolve(pkgRoot, "../..");
 const distDir = path.join(pkgRoot, "dist");
 const serverSdkDir = path.join(repoRoot, "server/sdk");
 const upstream = path.resolve(process.env.ONETHU_UPSTREAM || path.join(repoRoot, "..", "OneTHU"));
+const portable = process.argv.includes("--portable");
+const portableSource = path.join(pkgRoot, "src/portable");
+const require = createRequire(import.meta.url);
 
 const esbuildEntry = path.join(upstream, "packages/sdk/node_modules/esbuild/lib/main.js");
 const { build } = await import(pathToFileURL(esbuildEntry).href);
@@ -382,6 +386,78 @@ const registrarTiming = (s: ZhjwxkSession) => s.catalogLanguage === "en-US" ? en
     });
   },
 };
+
+if (portable) {
+  const sdk = path.join(upstream, "packages/sdk/src");
+  const src = name => path.join(portableSource, name);
+  const builtins = new Map([
+    ["node:buffer", require.resolve("buffer/")], ["node:path", require.resolve("path-browserify")],
+    ["node:crypto", src("crypto.mjs")], ["node:fs", src("files.mjs")], ["node:fs/promises", src("files.mjs")],
+    ...["child_process", "util", "net", "os", "url", "http"].map(name => ["node:" + name, src("node.mjs")]),
+  ]);
+  await build({
+    absWorkingDir: path.join(upstream, "packages/sdk"),
+    entryPoints: [src("backend.mjs")],
+    outfile: path.join(pkgRoot, "portable.mjs"),
+    bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true,
+    legalComments: "inline", inject: [src("inject.mjs")],
+    banner: { js: "/* PilotTHU campus runtime for Android WebView, based on OneTHU SDK. */" },
+    alias: {
+      "@onethu/sdk-src": src("sdk.mjs"),
+      "@onethu/gateway/policy": path.join(upstream, "packages/gateway/src/policy.mjs"),
+      "@onethu/gateway/routes": path.join(upstream, "packages/gateway/src/routes.mjs"),
+      "@onethu/core": path.join(upstream, "packages/core/src/index.ts"),
+      "@onethu/info-lib/network": path.join(upstream, "packages/info-lib/src/utils/network.ts"),
+      "@onethu/info-lib": path.join(upstream, "packages/info-lib/src/index.ts"),
+      "@onethu/portable-washer": path.join(upstream, "packages/core/src/info/washer.ts"),
+      buffer: require.resolve("buffer/"),
+    },
+    plugins: [{
+      name: "pilotthu-android-platform",
+      setup(builder) {
+        builder.onResolve({ filter: /^node:/ }, args => {
+          if (!builtins.has(args.path)) throw new Error("Unported campus dependency: " + args.path + " in " + args.importer);
+          return { path: builtins.get(args.path) };
+        });
+        builder.onResolve({ filter: /^@onethu\/portable-sdk\// }, args => ({
+          path: path.join(sdk, args.path.slice("@onethu/portable-sdk/".length).replace(/\.js$/, ".ts")),
+        }));
+        builder.onResolve({ filter: /^\.\/mail\.js$/ }, args => {
+          if (args.importer === path.join(sdk, "services/extended.ts")) return { path: src("mail.mjs") };
+        });
+        builder.onResolve({ filter: /^\.\/sdk\/index\.mjs$/ }, args => {
+          if (["commandBridge.mjs", "learningSync.mjs"].some(name => args.importer === path.join(repoRoot, "server", name))) {
+            return { path: path.join(repoRoot, "packages/pilot-brain/src/learningSync.ts") };
+          }
+        });
+        builder.onLoad({ filter: /\/sdk\/src\/node\/storage\.ts$/ }, async args => {
+          const input = await readFile(args.path, "utf8");
+          const definitions = input.slice(input.indexOf("export function authError"), input.indexOf("const isMissing"));
+          const validation = input.slice(input.indexOf("function validateSession"), input.indexOf("export async function openSessionStorage"));
+          if (!definitions.includes("function gatewayCache") || !validation.includes("export function validateDesktopSession")) {
+            throw new Error("OneTHU session validation entry changed");
+          }
+          return { loader: "ts", contents: `
+            import type { SessionData } from '@onethu/core';
+            import { isDynamicCampusOrigin } from '@onethu/gateway/policy';
+            import { createPortableSessionStorage } from ${JSON.stringify(src("sessionStorage.mjs"))};
+            ${definitions.replace(/const noFollow = [^;]+;/, "")}
+            ${validation}
+            export const openSessionStorage = async (dir: string) => createPortableSessionStorage(dir, validateSession);
+          ` };
+        });
+        builder.onLoad({ filter: /\/sdk\/src\/node\/campusDirect\.ts$/ }, () => ({ loader: "js",
+          contents: `export { nativeFetch as campusDirectFetch } from ${JSON.stringify(src("platform.mjs"))};`,
+        }));
+        builder.onLoad({ filter: /\/sdk\/src\/node\/deviceName\.ts$/ }, () => ({ loader: "js",
+          contents: `import { formatTrustDeviceName } from '@onethu/core';
+            export const trustDeviceName = async () => formatTrustDeviceName('PilotTHU', 'Android');`,
+        }));
+      },
+    }, pilotSdkPatches],
+  });
+  process.exit(0);
+}
 
 await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });

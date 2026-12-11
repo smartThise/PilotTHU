@@ -29,6 +29,7 @@
     "resources": {
       "../dist": "dist",
       "../server/index.mjs": "server/index.mjs",
+      "../server/router.mjs": "server/router.mjs",
       "../server/commandBridge.mjs": "server/commandBridge.mjs",
       "../server/commandClient.mjs": "server/commandClient.mjs",
       "../server/learningSync.mjs": "server/learningSync.mjs",

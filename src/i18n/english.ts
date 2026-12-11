@@ -28,6 +28,8 @@ export const UI_ENGLISH: Readonly<Record<string, string>> = {
   "约剩 {minutes} 分钟": "About {minutes} min left",
   "正在启动 PilotTHU…": "Starting PilotTHU…",
   "校园服务启动失败。": "Could not start campus services.",
+  "本机请求地址": "Local endpoint",
+  "复制访问令牌": "Copy access token",
   "文件保存失败": "Could not save the file",
   "模型搜索中": "Model searching",
   "日程超出手册公布的时段": "The event falls outside the published hours.",

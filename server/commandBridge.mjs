@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { sanitizeLearningContribution } from "./sdk/index.mjs";
 
 const endpointFile = "command-socket";
-const shellEntrypoint = fileURLToPath(new URL("./commandClient.mjs", import.meta.url));
+const getShellEntrypoint = () => fileURLToPath(new URL("./commandClient.mjs", import.meta.url));
 const removed = new Set(["agent", "assistant", "bookmark", "bookmarks", "contact", "contacts",
   "harness", "im", "memory", "oh", "org", "organization", "organizations", "plugins", "whiteboard", "whiteboards"]);
 const success = (value) => ({ ok: true, value });
@@ -29,7 +29,7 @@ async function writePrivate(file, value) {
 }
 const encodeShell = (value) => "'" + value.replaceAll("'", () => "'\\''") + "'";
 
-export async function installLaunchers(entry = shellEntrypoint, home = os.homedir(), searchPath = process.env.PATH ?? "") {
+export async function installLaunchers(entry = getShellEntrypoint(), home = os.homedir(), searchPath = process.env.PATH ?? "") {
   const bin = path.join(home, ".local", "bin");
   await mkdir(bin, { recursive: true });
   const content = "#!/bin/sh\n# PilotTHU desktop command entry\nexec " + encodeShell(process.execPath) +
@@ -57,7 +57,7 @@ export async function installLaunchers(entry = shellEntrypoint, home = os.homedi
 }
 
 export async function createCommandBridge({ dataDir, runtime, version, operations, invoke, auth, gateway,
-  learnSubmit, decodeFile, invalidateSnapshot, readBody, sendJson }) {
+  learnSubmit, decodeFile, invalidateSnapshot, readBody, sendJson, mobileEndpoint }) {
   const policyFile = path.join(dataDir, "command-access.json");
   let policy = await readJson(policyFile).catch(() => null) ?? {};
   let writes = Promise.resolve();
@@ -82,12 +82,23 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
   const traceFile = ({ owner }) => path.join(dataDir, "command-learning-" + owner + ".json");
   const readTrace = async (scope) => sanitizeLearningContribution(await readJson(traceFile(scope)).catch(() => null));
 
+  async function applyEndpointPolicy() {
+    if (mobileEndpoint) await mobileEndpoint.setToken(policy.enabled === true ? policy.token : null);
+  }
+  if (mobileEndpoint && policy.enabled === true && !/^[a-f0-9]{64}$/.test(policy.token ?? "")) {
+    policy = { ...policy, token: createHash("sha256").update(randomUUID() + randomUUID()).digest("hex") };
+    await writePrivate(policyFile, policy);
+  }
+  await applyEndpointPolicy();
+
   async function settings(body) {
-    if (!socket) return success({ supported: false });
-    if (!body) return success({ supported: true, enabled: policy.enabled === true, traceEnabled: Boolean(traceScope()) });
+    if (!socket && !mobileEndpoint) return success({ supported: false });
+    if (!body) return success({ supported: true, enabled: policy.enabled === true, traceEnabled: Boolean(traceScope()),
+      ...(mobileEndpoint ? { endpoint: mobileEndpoint.url, token: policy.enabled === true ? policy.token : null } : {}) });
     if (body.confirm !== true) return failure("CONFIRMATION_REQUIRED");
     if (body.action === "install") {
-      if (!shellEntrypoint.includes(path.sep + "Contents" + path.sep + "Resources" + path.sep) && process.platform === "darwin") {
+      if (mobileEndpoint) return failure("COMMAND_INSTALL_USE_ENDPOINT");
+      if (!getShellEntrypoint().includes(path.sep + "Contents" + path.sep + "Resources" + path.sep) && process.platform === "darwin") {
         return failure("COMMAND_INSTALL_REQUIRES_PACKAGED_APP");
       }
       return success(await installLaunchers());
@@ -97,7 +108,15 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
     }
     return serialized(async () => {
       const next = { ...policy, owners: { ...policy.owners } };
-      if (typeof body.enabled === "boolean") next.enabled = body.enabled;
+      if (typeof body.enabled === "boolean") {
+        next.enabled = body.enabled;
+        if (mobileEndpoint && body.enabled && !next.token) {
+          next.token = createHash("sha256").update(randomUUID() + randomUUID()).digest("hex");
+        } else if (mobileEndpoint && !body.enabled) {
+          await mobileEndpoint.setToken(null);
+          delete next.token;
+        }
+      }
       if (typeof body.traceEnabled === "boolean") {
         const owner = ownerKey();
         if (!owner) return failure("AUTH_REQUIRED");
@@ -107,12 +126,14 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
         if (!body.traceEnabled) {
           await writePrivate(policyFile, next);
           policy = next;
+          await applyEndpointPolicy();
           await rm(traceFile({ owner }), { force: true });
           return settings();
         }
       }
       await writePrivate(policyFile, next);
       policy = next;
+      await applyEndpointPolicy();
       return settings();
     });
   }
@@ -226,7 +247,21 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
     }
   }
 
-  if (process.platform !== "win32") {
+  async function dispatch(body) {
+    if (policy.enabled !== true) return { status: 403, payload: failure("COMMAND_ACCESS_DISABLED") };
+    if (body?.method === "service/list") {
+      const state = runtime.auth.status()?.state ?? "unknown";
+      return { status: 200, payload: success({ name: "PilotTHU", version, platform: process.platform,
+        session: { status: state }, operations: [...catalog().values()] }) };
+    }
+    if (body?.method === "service/call") {
+      const { operation, args, confirm } = body.params ?? {};
+      return { status: 200, payload: await call(operation, args ?? [], confirm) };
+    }
+    return { status: 404, payload: failure("UNKNOWN_COMMAND") };
+  }
+
+  if (!mobileEndpoint && process.platform !== "win32") {
     try {
       directory = await mkdtemp(path.join("/tmp", "pilotthu-command-"));
       socket = path.join(directory, "socket");
@@ -238,17 +273,8 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
           const text = await readBody(req, 42 * 1024 * 1024);
           let body;
           try { body = JSON.parse(text); } catch { return sendJson(res, 400, failure("INVALID_JSON")); }
-          if (policy.enabled !== true) return sendJson(res, 403, failure("COMMAND_ACCESS_DISABLED"));
-          if (body?.method === "service/list") {
-            const state = runtime.auth.status()?.state ?? "unknown";
-            return sendJson(res, 200, success({ name: "PilotTHU", version, platform: process.platform,
-              session: { status: state }, operations: [...catalog().values()] }));
-          }
-          if (body?.method === "service/call") {
-            const { operation, args, confirm } = body.params ?? {};
-            return sendJson(res, 200, await call(operation, args ?? [], confirm));
-          }
-          return sendJson(res, 404, failure("UNKNOWN_COMMAND"));
+          const result = await dispatch(body);
+          return sendJson(res, result.status, result.payload);
         } catch {
           if (!res.headersSent) sendJson(res, 400, failure("COMMAND_REQUEST_FAILED"));
           else res.end();
@@ -267,7 +293,7 @@ export async function createCommandBridge({ dataDir, runtime, version, operation
     }
   }
   return {
-    settings, updateTrace, catalog, callExtra: call, hasExtra: (method) => extra.has(method),
+    settings, updateTrace, catalog, dispatch, callExtra: call, hasExtra: (method) => extra.has(method),
     close() {
       server?.close();
       server?.closeAllConnections();

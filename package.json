@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test:brain": "node --experimental-strip-types --test packages/pilot-brain/test/*.test.mjs",
     "test:relations": "node --experimental-strip-types --test src/pilot.relations.test.mjs",
-    "test:server": "node --test server/server.test.mjs",
+    "test:server": "node --test server/server.test.mjs server/portable.test.mjs",
     "test": "pnpm test:brain && pnpm test:relations && pnpm test:server",
     "start:server": "node server/index.mjs --port 17421 --static-dir dist",
     "tauri": "tauri",
@@ -27,7 +27,8 @@
     "tauri:android:build": "node scripts/prepare-android.mjs && tauri android build --config src-tauri/tauri.android.conf.json",
     "tauri:ios:init": "tauri ios init --config src-tauri/tauri.ios.conf.json",
     "tauri:ios:build": "tauri ios build --config src-tauri/tauri.ios.conf.json",
-    "build:sdk": "node packages/pilot-sdk/scripts/build.mjs"
+    "build:sdk": "node packages/pilot-sdk/scripts/build.mjs",
+    "build:sdk:android": "node packages/pilot-sdk/scripts/build.mjs --portable"
   },
   "dependencies": {
     "@pilotthu/brain": "workspace:*",
@@ -44,11 +45,15 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@noble/hashes": "1.8.0",
     "@tauri-apps/cli": "^2.13.0",
     "@types/leaflet": "^1.9.22",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.5.2",
+    "buffer": "6.0.3",
+    "esbuild": "0.25.12",
+    "path-browserify": "1.0.1",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }
