@@ -135,10 +135,8 @@ jobs:
             adb shell getprop ro.product.cpu.abilist
             PILOT_CHECK_LOGIN=1 PILOT_CHECK_NATIVE_BACKEND=1 bash scripts/check-android-startup.sh "$RUNNER_TEMP/pilot-update.apk" "$RUNNER_TEMP/pilot-startup" "$RUNNER_TEMP/pilot-original.apk"
             adb shell dumpsys package app.pilotthu.client > "$RUNNER_TEMP/pilot-startup/package.txt"
-            expected_version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-            expected_code=$(node -p 'require("./src-tauri/tauri.android.conf.json").bundle.android.versionCode')
-            grep -F "versionCode=$expected_code " "$RUNNER_TEMP/pilot-startup/package.txt"
-            grep -F "versionName=$expected_version" "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep -F "versionCode=$(node -p 'require("./src-tauri/tauri.android.conf.json").bundle.android.versionCode') " "$RUNNER_TEMP/pilot-startup/package.txt"
+            grep -F "versionName=$(node -p 'require("./src-tauri/tauri.conf.json").version')" "$RUNNER_TEMP/pilot-startup/package.txt"
             grep 'primaryCpuAbi=arm64-v8a' "$RUNNER_TEMP/pilot-startup/package.txt"
             python3 scripts/check-android-command-port.py
       - name: Save ARM64 startup diagnostics
