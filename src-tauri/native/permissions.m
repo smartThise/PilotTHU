@@ -6,6 +6,18 @@
 #if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
 #endif
+#if TARGET_OS_OSX
+#import <AppKit/AppKit.h>
+
+bool pilotthu_set_dock_badge(uint32_t count) {
+    NSDockTile *tile = NSApp.dockTile;
+    if (tile == nil) return false;
+    NSString *label = count == 0 ? nil : (count > 99 ? @"99+" : [NSString stringWithFormat:@"%u", count]);
+    tile.badgeLabel = label;
+    [tile display];
+    return label == nil ? tile.badgeLabel.length == 0 : [tile.badgeLabel isEqualToString:label];
+}
+#endif
 #include <math.h>
 
 enum {

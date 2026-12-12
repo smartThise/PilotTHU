@@ -1,5 +1,6 @@
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple {
+    #[cfg_attr(target_os = "macos", link(name = "AppKit", kind = "framework"))]
     #[cfg_attr(target_os = "ios", link(name = "UIKit", kind = "framework"))]
     #[link(name = "CoreLocation", kind = "framework")]
     #[link(name = "UserNotifications", kind = "framework")]
@@ -9,8 +10,34 @@ mod apple {
         pub(super) fn pilotthu_location_read(latitude: *mut f64, longitude: *mut f64) -> i32;
         pub(super) fn pilotthu_notification_permission(request: bool) -> i32;
         pub(super) fn pilotthu_notification_test() -> bool;
+        #[cfg(target_os = "macos")]
+        pub(super) fn pilotthu_set_dock_badge(count: u32) -> bool;
         #[cfg(target_os = "ios")]
         pub(super) fn pilotthu_open_settings() -> bool;
+    }
+}
+
+#[tauri::command]
+pub async fn pilot_set_dock_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), &'static str> {
+    if window.label() != "main" {
+        return Err("DOCK_BADGE_UNAVAILABLE");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (reply, applied) = tokio::sync::oneshot::channel();
+        window.run_on_main_thread(move || {
+            let _ = reply.send(unsafe { apple::pilotthu_set_dock_badge(count) });
+        }).map_err(|_| "DOCK_BADGE_UNAVAILABLE")?;
+        if applied.await == Ok(true) {
+            Ok(())
+        } else {
+            Err("DOCK_BADGE_UNAVAILABLE")
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = count;
+        Err("DOCK_BADGE_UNAVAILABLE")
     }
 }
 

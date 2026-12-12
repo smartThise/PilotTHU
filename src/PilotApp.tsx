@@ -17,6 +17,7 @@ import {
   type Viewport,
 } from "@pilotthu/brain";
 import { isImeKey, SearchOrb, ui, useUiLocale, type AtomHost, type DeadlineLabel, type OrbItem } from "@pilotthu/gui";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildAmbientCandidates, type WasherAmbientSummary } from "./ambientFeed.ts";
@@ -873,6 +874,15 @@ export function PilotApp() {
   const appBadgeCount = mode === "real" && !loginOpen ? urgentDeadlineCount : 0;
   useEffect(() => {
     if (!isTauriRuntime() || permissionPlatform === "android" || permissionPlatform === "pending") return;
+    if (permissionPlatform === "macos") {
+      const sync = () => {
+        void invoke("pilot_set_dock_badge", { count: appBadgeCount })
+          .catch(error => reportPilotError("app.badge", error));
+      };
+      sync();
+      window.addEventListener("focus", sync);
+      return () => window.removeEventListener("focus", sync);
+    }
     void getCurrentWindow().setBadgeCount(appBadgeCount || undefined)
       .catch(error => reportPilotError("app.badge", error));
   }, [appBadgeCount, permissionPlatform]);

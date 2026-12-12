@@ -21,6 +21,7 @@ commands.allow = [
     "pilot_speech_start",
     "pilot_speech_poll",
     "pilot_speech_stop",
+    "pilot_set_dock_badge",
     "pilot_location_status",
     "pilot_location_read",
     "pilot_notification_permission",

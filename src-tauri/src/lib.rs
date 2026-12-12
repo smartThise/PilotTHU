@@ -529,6 +529,7 @@ pub fn run() {
             speech::pilot_speech_start,
             speech::pilot_speech_poll,
             speech::pilot_speech_stop,
+            device_permissions::pilot_set_dock_badge,
             device_permissions::pilot_location_status,
             device_permissions::pilot_location_read,
             device_permissions::pilot_notification_permission,
