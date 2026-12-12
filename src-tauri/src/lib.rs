@@ -429,20 +429,19 @@ mod sidecar {
     }
 
     #[cfg(desktop)]
-    pub fn error_page_url(message: &str) -> url::Url {
-        let escaped = message
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let html = format!(
-            "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>PilotTHU</title>\
-            <style>body{{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;\
-            font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#f7f8fa;color:#181a1f;}}\
-            main{{max-width:440px;padding:28px;border-radius:16px;background:#fff;\
-            box-shadow:0 8px 30px rgba(0,0,0,0.06);}}h1{{margin:0 0 10px;font-size:18px;font-weight:600;}}\
-            p{{margin:0;font-size:14px;line-height:1.6;color:#525866;}}</style>\
-            <main><h1>PilotTHU 启动未完成</h1><p>{escaped}</p></main></html>"
-        );
+    pub fn error_page_url() -> url::Url {
+        let html = r#"<!doctype html><html lang='zh-CN'>
+            <meta charset='utf-8'><meta name='color-scheme' content='light dark'><title>PilotTHU</title>
+            <style>body{margin:0;min-height:100vh;display:grid;place-items:center;
+            font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:Canvas;color:CanvasText}
+            main{max-width:32rem;padding:2rem;text-align:center}h1{margin:0;font-size:1.5rem}
+            p{margin:.5rem 0 0;opacity:.72}</style>
+            <main><h1>PilotTHU 暂时无法启动</h1><p>请关闭后重新打开。</p></main>
+            <script>if (!navigator.language.toLowerCase().startsWith('zh')) {
+                document.documentElement.lang = 'en';
+                document.querySelector('h1').textContent = 'Could not start PilotTHU';
+                document.querySelector('p').textContent = 'Close and reopen the app to try again.';
+            }</script></html>"#;
         use base64::Engine;
         let encoded = base64::engine::general_purpose::STANDARD.encode(html.as_bytes());
         url::Url::parse(&format!("data:text/html;charset=utf-8;base64,{encoded}"))
@@ -569,8 +568,9 @@ pub fn run() {
                     )
                 }
                 Err(msg) => {
+                    eprintln!("PilotTHU startup: {msg}");
                     app.manage(sidecar::SidecarState(std::sync::Mutex::new(None)));
-                    (WebviewUrl::External(sidecar::error_page_url(&msg)), None)
+                    (WebviewUrl::External(sidecar::error_page_url()), None)
                 }
             };
 

@@ -96,6 +96,8 @@ export function Gate({
   const twoFactor = session?.status === "2fa" ? session.twoFactor : null;
   const activeMethod = selectedMethod || twoFactor?.selected || twoFactor?.methods[0]?.type || "";
   const activeMethodInfo = twoFactor?.methods.find(m => m.type === activeMethod);
+  const methodLabel = (type: string, index: number) => type === "mobile" || type === "sms" ? ui("短信验证码")
+    : type === "wechat" ? ui("微信验证码") : type === "totp" ? ui("动态验证码") : ui("方式 {number}", { number: index + 1 });
   const campusUnavailable = platformInfo?.backendMode === "native-mobile" && platformInfo.os !== "android";
   const showForm = Boolean(session) && !campusUnavailable;
   const activeField = inactive || leaving || !showForm ? null : twoFactor ? "code" : "username";
@@ -123,10 +125,11 @@ export function Gate({
 
   const title = ui(twoFactor ? "二次验证" : "登录 PilotTHU");
   const description = campusUnavailable
-    ? ui("移动端原生网络传输桥已就绪，完整校园协议直连仍在适配中，当前可先进入离线演示。")
+    ? ui("这台设备暂时无法登录校园服务。你可以先体验离线演示。")
     : twoFactor
-      ? activeMethodInfo?.detail || twoFactor.message
-      : session ? ui("清华统一身份认证") : ui(note ?? "正在连接 PilotTHU 独立后端……");
+      ? activeMethodInfo?.phoneSuffix ? ui("验证码将发送到尾号 {last4} 的手机", { last4: activeMethodInfo.phoneSuffix })
+        : activeMethod === "totp" ? ui("请在验证器中查看动态验证码") : activeMethod === "wechat" ? ui("请在微信中查看验证码") : undefined
+      : note ?? (session ? ui("清华统一身份认证") : ui("正在连接校园服务…"));
 
   return (
     <>
@@ -143,18 +146,18 @@ export function Gate({
             {twoFactor ? (
               <>
                 {twoFactor.methods.length > 1 && <div className="pt-pills" role="group" aria-label={ui("验证方式")}>
-                  {twoFactor.methods.map(m => (
+                  {twoFactor.methods.map((m, index) => (
                     <button key={m.type} type="button" className="pt-pill pt-pill--sm" aria-pressed={activeMethod === m.type}
                       disabled={busy} onClick={() => {
                         setSelectedMethod(m.type);
                         void session?.choose2FA(m.type);
                       }}>
-                      {m.name || m.type}
+                      {methodLabel(m.type, index)}
                     </button>
                   ))}
                 </div>}
                 <label className="pilot-field" key="code">
-                  {ui("验证码")}{activeMethodInfo?.name ? ` (${activeMethodInfo.name})` : ""}
+                  {ui("验证码")}
                   <input className="pilot-input" name="code" ref={firstField} value={code} inputMode="numeric"
                     autoComplete="one-time-code" onChange={event => setCode(event.target.value)} />
                 </label>
@@ -187,9 +190,9 @@ export function Gate({
             </div>
             <div className="pilot-login-actions">
               {twoFactor && <>
-                <button type="button" className="pilot-tool" disabled={busy} onClick={() => void session?.send2FA(activeMethod)}>
+                {activeMethod !== "totp" && <button type="button" className="pilot-tool" disabled={busy} onClick={() => void session?.send2FA(activeMethod)}>
                   {ui("发送 / 重发验证码")}
-                </button>
+                </button>}
                 <button type="button" className="pilot-tool" disabled={busy} onClick={() => {
                   setCode("");
                   setSelectedMethod("");
@@ -467,10 +470,6 @@ export function SettingsDrawer(p: SettingsProps) {
     if (p.leaving || platform === "pending") return;
     const refreshPermissionStatus = () => {
       if (document.visibilityState !== "visible") return;
-      if (platform === "android") void invoke<string>("pilot_android_capsule_status").then(
-        status => { if (alive) setCapsuleStatus(status); },
-        () => { if (alive) setCapsuleStatus(undefined); },
-      );
       if (!notifyBusy) void notificationPermission(nativeNotifications).then(
         status => { if (alive) setNotifyPerm(status); },
         () => { if (alive) setNotifyPerm("unavailable"); },
@@ -489,6 +488,27 @@ export function SettingsDrawer(p: SettingsProps) {
       document.removeEventListener("visibilitychange", refreshPermissionStatus);
     };
   }, [platform, nativeLocation, nativeNotifications, notifyBusy, geoBusy, p.leaving]);
+
+  useEffect(() => {
+    if (platform !== "android" || p.leaving || !p.capsuleEnabled) return;
+    let stopped = false;
+    let busy = false;
+    const refreshCapsuleStatus = async () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      try {
+        const status = await invoke<string>("pilot_android_capsule_status");
+        if (!stopped) setCapsuleStatus(status);
+      } catch {
+        if (!stopped) setCapsuleStatus(undefined);
+      } finally {
+        busy = false;
+      }
+    };
+    void refreshCapsuleStatus();
+    const timer = window.setInterval(refreshCapsuleStatus, 2_000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [platform, p.capsuleEnabled, p.leaving]);
 
   useEffect(() => {
     let alive = true;
@@ -670,13 +690,24 @@ export function SettingsDrawer(p: SettingsProps) {
           {platform === "android" && <div className="pilot-pref-row">
             <div>
               <strong>{ui("灵动胶囊")}</strong>
-              <small>{ui(capsuleStatus === "promotion-off" || capsuleStatus === "standard"
-                ? "将在通知栏显示课程和作业倒计时" : "显示课程和作业倒计时")}</small>
+              <small>{ui(!p.capsuleEnabled ? "显示课程和作业倒计时" : ({
+                promoted: "实况已显示在状态栏",
+                standard: "倒计时已显示在通知栏",
+                "promotion-off": "系统实况通知未开启",
+                "notifications-off": "通知权限未开启",
+                "channel-off": "灵动胶囊通知类别已关闭",
+                waiting: "等待正在进行的课程或临近截止的作业",
+                "sign-in": "登录后跟踪校园日程",
+              } as Record<string, string>)[capsuleStatus ?? ""] ?? "正在检查实况状态…")}</small>
             </div>
             <div className="pilot-pref-actions">
               {p.capsuleEnabled && capsuleStatus === "promotion-off" && <button type="button" className="pilot-tool"
                 onClick={() => void openDevicePermissionSettings(platform, "capsule").catch(error => reportPilotError("settings.capsule", error))}>
                 {ui("打开实况通知设置")}
+              </button>}
+              {p.capsuleEnabled && (capsuleStatus === "channel-off" || capsuleStatus === "notifications-off") && <button type="button" className="pilot-tool"
+                onClick={() => void openDevicePermissionSettings(platform, "notification").catch(error => reportPilotError("settings.capsule", error))}>
+                {ui("打开通知设置")}
               </button>}
               <button type="button" className="pilot-tool" role="switch" aria-label={ui("灵动胶囊")} aria-checked={p.capsuleEnabled}
                 disabled={notifyBusy} onClick={() => void toggleCapsule(!p.capsuleEnabled)}>{ui(p.capsuleEnabled ? "关闭" : "开启")}</button>

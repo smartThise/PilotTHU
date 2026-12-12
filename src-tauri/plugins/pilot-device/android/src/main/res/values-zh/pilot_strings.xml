@@ -1,8 +1,8 @@
 <resources>
     <string name="pilot_preview">演示 · %1$s</string>
     <string name="pilot_card">校园卡</string>
-    <string name="pilot_ddl">作业 DDL</string>
-    <string name="pilot_ifgo">猜你喜欢 · IFGO</string>
+    <string name="pilot_ddl">作业截止</string>
+    <string name="pilot_ifgo">IFGO 推荐</string>
     <string name="pilot_widget_open">打开 PilotTHU</string>
     <string name="pilot_connect_card">连接校园卡</string>
     <string name="pilot_no_due">暂无待交作业</string>
@@ -13,6 +13,22 @@
     <string name="pilot_in_progress">正在进行</string>
     <string name="pilot_upcoming">即将开始</string>
     <string name="pilot_due_soon">即将截止</string>
+    <string name="pilot_stop_tracking">停止跟踪</string>
+    <string name="pilot_widget_updated">更新于 %s</string>
+    <string name="pilot_widget_cached">缓存</string>
+    <string name="pilot_pending_short">%d 项待交</string>
+    <string name="pilot_next_assignment">下一项 · %s</string>
+    <string name="pilot_last_transaction">最近一笔 %s</string>
+    <string name="pilot_card_details">查看余额</string>
+    <string name="pilot_open_homework">打开作业</string>
+    <string name="pilot_all_homework">全部作业</string>
+    <string name="pilot_open_schedule">日程</string>
+    <string name="pilot_next_class">下一节课</string>
+    <string name="pilot_no_next_class">暂无后续课程</string>
+    <string name="pilot_campus_today">今天</string>
+    <string name="pilot_campus_tomorrow">明天</string>
+    <string name="pilot_open_day">当天课表</string>
+    <string name="pilot_open_ifgo">查看推荐</string>
     <plurals name="pilot_due_count">
         <item quantity="other">%d 个作业即将截止</item>
     </plurals>

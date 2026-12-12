@@ -583,10 +583,24 @@ body {
     flex-direction: column;
     gap: 0;
   }
-  .pilot-timetable .pt-week-deadline-count { position: absolute; inset: 1px 1px auto auto; }
+  .pilot-timetable .pt-week[data-has-deadlines] .pt-week-head { padding-block-end: 18px; }
+  .pilot-timetable .pt-week-deadline-count {
+    position: absolute;
+    inset-block-end: 3px;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+  }
   .pilot-timetable .pt-week-slot {
     padding: 3px 2px 3px 3px;
     gap: 1px;
+  }
+  .pilot-timetable .pt-week-alert {
+    inset-block-start: -13px;
+    min-width: 14px;
+    height: 14px;
+    padding-inline: 3px;
+    font-size: 9px;
+    line-height: 14px;
   }
   .pilot-timetable .pt-week-slot-title {
     line-height: 1.15;
@@ -702,7 +716,7 @@ body {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   bottom: calc(100% + 22px);
-  max-height: min(65dvh, 520px);
+  max-height: max(0px, min(65dvh, 520px, calc(var(--pilot-visible-height, 100dvh) - 100px)));
   padding: 14px 11px 5px;
   overflow: hidden;
 }
@@ -785,9 +799,14 @@ body {
   transform: translateX(-50%);
   width: calc(100% - 32px);
   max-width: 536px;
-  bottom: 14px;
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
   z-index: 30;
   animation: pt-orb-pin-in 500ms var(--pt-spring) backwards;
+}
+.pilot-orb-pin[data-expanded] { bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + var(--pilot-viewport-bottom, 0px)); }
+@media (max-width: 600px) and (pointer: coarse) {
+  .pilot-orb-pin .pt-orb-input { font-size: 16px; }
+  .pilot-orb-pin .pt-orb-clear { width: 36px; height: 36px; }
 }
 .pilot-after-canvas {
   margin-top: 18px;

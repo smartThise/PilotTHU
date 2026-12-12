@@ -1,14 +1,46 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/pilot_widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/pilot_widget_bg" android:orientation="vertical" android:gravity="center_vertical"
-    android:paddingHorizontal="16dp" android:paddingVertical="10dp">
-    <TextView android:id="@+id/pilot_widget_label" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="@color/pilot_widget_secondary" android:textSize="12sp" android:fontFamily="sans-serif-medium"
-        android:singleLine="true" android:ellipsize="end"/>
+    android:background="@drawable/pilot_widget_bg" android:orientation="vertical"
+    android:paddingHorizontal="14dp" android:paddingVertical="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/pilot_widget_icon" android:layout_width="16dp" android:layout_height="16dp"
+            android:layout_marginEnd="5dp" android:importantForAccessibility="no"
+            android:src="@drawable/pilot_widget_ifgo"/>
+        <TextView android:id="@+id/pilot_widget_label" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:textColor="@color/pilot_widget_accent"
+            android:textSize="12sp" android:fontFamily="sans-serif-medium"
+            android:text="@string/pilot_app_name"
+            android:singleLine="true" android:ellipsize="end"/>
+        <TextView android:id="@+id/pilot_widget_badge" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="4dp" android:visibility="gone"
+            android:background="@drawable/pilot_widget_pill" android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp" android:textSize="10sp" android:singleLine="true"/>
+    </LinearLayout>
     <TextView android:id="@+id/pilot_widget_main" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="3dp" android:text="@string/pilot_widget_open" android:textColor="@color/pilot_widget_main"
-        android:textSize="21sp" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end"/>
+        android:layout_marginTop="5dp" android:text="@string/pilot_widget_open" android:textColor="@color/pilot_widget_main"
+        android:textSize="19sp" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end"
+        android:includeFontPadding="false"/>
     <TextView android:id="@+id/pilot_widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="3dp" android:includeFontPadding="false"
         android:textColor="@color/pilot_widget_secondary" android:textSize="12sp" android:singleLine="true"
         android:ellipsize="end" android:visibility="gone"/>
+    <TextView android:id="@+id/pilot_widget_secondary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="5dp" android:includeFontPadding="false"
+        android:textColor="@color/pilot_widget_secondary" android:textSize="12sp" android:singleLine="true"
+        android:ellipsize="end" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/pilot_widget_actions" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="6dp" android:visibility="gone">
+        <TextView android:id="@+id/pilot_widget_action" android:layout_width="0dp" android:layout_height="26dp"
+            android:layout_weight="1" android:gravity="center" android:background="@drawable/pilot_widget_pill"
+            android:paddingHorizontal="4dp" android:fontFamily="sans-serif-medium" android:textSize="11sp"
+            android:textColor="@color/pilot_widget_accent" android:maxLines="1" android:ellipsize="end"
+            android:includeFontPadding="false"/>
+        <TextView android:id="@+id/pilot_widget_action_secondary" android:layout_width="0dp" android:layout_height="26dp"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:gravity="center"
+            android:background="@drawable/pilot_widget_pill" android:paddingHorizontal="4dp" android:fontFamily="sans-serif-medium"
+            android:textSize="11sp" android:textColor="@color/pilot_widget_accent" android:maxLines="1"
+            android:includeFontPadding="false"
+            android:ellipsize="end" android:visibility="gone"/>
+    </LinearLayout>
 </LinearLayout>

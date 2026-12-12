@@ -42,12 +42,6 @@ function shiftedDate(date: string, days: number): string {
   return Number.isFinite(ms) ? new Date(ms).toISOString().split("T")[0]! : "";
 }
 
-function calendarWeek(monday: string): number {
-  const thursday = new Date(Date.parse(monday) + 3 * DAY_MS);
-  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
-  return 1 + Math.floor((thursday.getTime() - yearStart) / (7 * DAY_MS));
-}
-
 function courseColor(name: string): string {
   let hash = 0;
   for (let index = 0; index < name.length; index++) hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
@@ -173,6 +167,7 @@ export function WeekGrid({ spec, host }: AtomProps) {
     const day = num(slot.day, -1);
     return { slot, day, times: bool(slot.allDay) ? [] : timedSlots(day, str(slot.time), slot) };
   }).filter(entry => Number.isInteger(entry.day) && entry.day >= 0 && entry.day < days.length);
+  const deadlinesByDay = days.map((_, index) => entries.filter(entry => entry.day === index && bool(entry.slot.deadline)));
   const timeline = entries.flatMap(entry => entry.times);
   const unscheduled = entries.filter(entry => entry.times.length === 0);
   const automatic = automaticTimeWindow(timeline);
@@ -192,7 +187,7 @@ export function WeekGrid({ spec, host }: AtomProps) {
   const activeSemester = semesters.find(semester => weekStart >= semester.firstDay && weekStart < shiftedDate(semester.firstDay, semester.weekCount * 7));
   const chosenSemester = semesters.find(semester => semester.id === semesterChoice) ?? activeSemester ?? semesters[0];
   const activeTeachingWeek = activeSemester ? Math.round((Date.parse(weekStart) - Date.parse(activeSemester.firstDay)) / (DAY_MS * 7)) + 1 : 0;
-  const weekNumberLabel = ui("第 {week} 周", { week: activeTeachingWeek || calendarWeek(weekStart) });
+  const weekNumberLabel = activeTeachingWeek ? ui("第 {week} 周", { week: activeTeachingWeek }) : weekLabel;
   const jumpWeek = Math.min(chosenSemester?.weekCount ?? 1, weekNumber || (activeSemester === chosenSemester ? activeTeachingWeek || 1 : 1));
   const toggleTools = () => {
     if (!toolsOpen) {
@@ -223,7 +218,7 @@ export function WeekGrid({ spec, host }: AtomProps) {
       }}>
         <button type="button" className="pt-seg-btn pt-week-current" onClick={() => { navigate(currentWeek); setToolsOpen(false); }}>{ui("回到本周")}</button>
         <button ref={toggleRef} type="button" className="pt-seg-btn pt-week-tools-toggle" aria-label={`${weekNumberLabel} · ${ui("日历工具")}`}
-          title={`${activeTeachingWeek ? ui("教学周") : ui("日历周")} · ${weekLabel}`} aria-controls={toolsId} aria-expanded={toolsOpen} onClick={toggleTools}>
+          title={activeTeachingWeek ? `${ui("教学周")} · ${weekLabel}` : weekLabel} aria-controls={toolsOpen ? toolsId : undefined} aria-expanded={toolsOpen} onClick={toggleTools}>
           <span className="pt-week-number" aria-live="polite">{weekNumberLabel}</span>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m4 6 4 4 4-4" />
@@ -275,23 +270,26 @@ export function WeekGrid({ spec, host }: AtomProps) {
       </div>
       {host.timetableSettings}
       <div className="pt-week-scroll" ref={scrollRef} aria-busy={bool(spec.props.loading)}>
-        <div className="pt-week" ref={gridRef} data-week-start={weekStart}
+        <div className="pt-week" ref={gridRef} data-week-start={weekStart} data-has-deadlines={deadlinesByDay.some(day => day.length) || undefined}
           style={{
             "--pt-axis-hours": duration / 60,
             gridTemplateColumns: `var(--pt-week-axis-width) repeat(${Math.max(1, days.length)}, minmax(0, 1fr))`,
             gridTemplateRows: `${unscheduled.length ? "auto auto" : "auto"} minmax(calc(var(--pt-axis-hours) * var(--pt-axis-hour-size)), 1fr)`,
           } as CSSProperties}>
           {days.map((day, index) => {
-            const deadlines = entries.filter(entry => entry.day === index && bool(entry.slot.deadline));
+            const deadlines = deadlinesByDay[index]!;
             const dayCalendar = asRef(dayCalendars[index]);
+            const weekday = locale === "en-US" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index] ?? day : day;
+            const header = { className: cx("pt-week-head", index === todayIndex && "pt-week-head--today"), style: { gridColumn: index + 2, gridRow: 1 } };
+            const date = <><span>{weekday}</span><span className="pt-week-date">{dates[index]}</span></>;
+            if (!dayCalendar || !deadlines.length) return <div key={day} {...header}>{date}</div>;
             const label = ui("{count} 个作业截止", { count: deadlines.length });
-            return <div key={day} className={cx("pt-week-head", index === todayIndex && "pt-week-head--today")} style={{gridColumn: index + 2, gridRow: 1}}>
-              <span>{locale === "en-US" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index] ?? day : day}</span><span className="pt-week-date">{dates[index]}</span>
-              {dayCalendar && deadlines.length > 0 && <button type="button" className="pt-week-deadline-count"
-                data-urgent={deadlines.some(({ slot }) => str(slot.deadlineTone) === "red")}
-                aria-label={label} title={`${label}\n${deadlines.map(({ slot }) => `${str(slot.time)} ${str(slot.title)}`).join("\n")}`}
-                onClick={() => host.onEntityRef(dayCalendar)}>{deadlines.length}</button>}
-            </div>;
+            return <button key={day} type="button" {...header} aria-label={`${weekday} ${dates[index]} · ${label}`}
+              title={`${label}\n${deadlines.map(({ slot }) => `${str(slot.time)} ${str(slot.title)}`).join("\n")}`}
+              onClick={() => host.onEntityRef(dayCalendar)}>
+              {date}
+              <span className="pt-week-deadline-count" data-urgent={deadlines.some(({ slot }) => str(slot.deadlineTone) === "red")}>{deadlines.length}</span>
+            </button>;
           })}
           {unscheduled.length > 0 && (
             <>
@@ -304,8 +302,9 @@ export function WeekGrid({ spec, host }: AtomProps) {
             </>
           )}
           <div className="pt-week-axis" style={{gridColumn: 1, gridRow: unscheduled.length ? 3 : 2}}>
-            {hoursOnAxis.map(minute => <time className="pt-week-axis-time" key={minute} style={{top: position(minute)}}>{minuteLabel(minute)}</time>)}
-            {showClock && <span className="pt-week-now-label" style={{top: position(now!)}} role="img" aria-label={`现在 ${timeNow}`}>{timeNow}</span>}
+            {hoursOnAxis.map(minute => !showClock || Math.abs(minute - now!) >= 20
+              ? <time className="pt-week-axis-time" key={minute} style={{top: position(minute)}}>{minuteLabel(minute)}</time> : null)}
+            {showClock && <span className="pt-week-now-label" style={{top: position(now!)}} role="img" aria-label={ui("现在 {time}", { time: timeNow })}>{timeNow}</span>}
           </div>
           <div className="pt-week-ticks" aria-hidden="true" style={{gridColumn: "2 / -1", gridRow: unscheduled.length ? 3 : 2}}>
             {hoursOnAxis.map(minute => <span key={minute} className="pt-week-hour-line" style={{top: position(minute)}} />)}
@@ -326,6 +325,9 @@ export function WeekGrid({ spec, host }: AtomProps) {
               {showClock && index === todayIndex && <span className="pt-week-now" style={{top: position(now!)}} aria-hidden="true" />}
             </div>
           ))}
+          {!entries.length && !bool(spec.props.failed) && <p className="pt-week-state" role="status">
+            {ui(bool(spec.props.loading) ? "正在读取课表…" : "本周暂无日程")}
+          </p>}
         </div>
       </div>
     </section>

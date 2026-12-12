@@ -2,11 +2,13 @@
 
 <h1 align="center">PilotTHU</h1>
 
-<p align="center"><strong>锐意进取，行为先锋</strong><br>Improing Campus Pilot</p>
+<p align="center"><strong>锐意进取，行为先锋</strong></p>
 
 <p align="center">Created by OneTHU Founder</p>
 
 <p align="center">脱胎于 OneTHU 的先锋校园服务体验。</p>
+
+<p align="center"><a href="https://github.com/smartThise/PilotTHU/releases/tag/v0.0.2">下载 v0.0.2 预发行版</a> · <a href="docs/release-0.0.2.md">更新说明</a> · <a href="https://github.com/smartThise/OneTHU">OneTHU</a></p>
 
 ## 核心特色
 
@@ -24,6 +26,7 @@
 - **课程和消息**。查询作业时可用中英文课程名或简称。消息汇总待交作业、新闻和考试，应用角标显示 48 小时内的未提交作业数。
 - **THUBook**。在底栏搜 THUBook 可打开原生手册和分组目录。问校园用语、设施位置或常规开放时间时，IFGO 汇总检索到的手册正文，点击来源即可跳到对应章节。
 - **本地与授权同步**。校园会话由应用自己的本地运行时维护。雨课堂、清华云盘与学习轨迹同步可在相应界面设置。
+- **Android 桌面小组件与实时通知**。可在启动器添加下一节课、作业截止、校园卡和 IFGO 小组件。点击下一节课或作业可返回对应页面。临近的课程和截止时间可显示在实时通知里，具体呈现取决于通知权限与系统支持。
 
 ## 运行
 
@@ -45,7 +48,7 @@ pnpm tauri:build:macos
 
 Windows 和 Linux 对应 `pnpm tauri:build:windows`、`pnpm tauri:build:linux`。
 
-Android ARM64 在系统 WebView 运行校园 SDK，通过原生网络层访问校园服务。在设置的「命令兼容」里开启终端与 Agent 访问后，可携带令牌调用应用显示的本机端口，写操作仍需确认。iOS 当前提供离线演示。[下载安装包](https://github.com/smartThise/PilotTHU/releases/tag/v0.0.1)
+Android ARM64 在系统 WebView 运行校园 SDK，通过原生网络层访问校园服务。在设置的「命令兼容」里开启终端与 Agent 访问后，可携带令牌调用应用显示的本机端口，写操作仍需确认。iOS 当前提供离线开发预览。
 
 ## 项目结构
 

@@ -2,7 +2,7 @@ import { SelectionVolunteers } from "./SelectionVolunteers.tsx";
 import { formatCampusLocation, formatSemesterLabel, getUiLocale, ui, useUiLocale } from "@pilotthu/gui";
 import "./selection.css";
 import { useFogPresence } from "./fogPresence.ts";
-import { pilotFetch, reportPilotError } from "./diagnostics.ts";
+import { campusFailureText, needsCampusSignIn, pilotFetch, reportPilotError } from "./diagnostics.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { solveStageCombinations, type StageComboObjective, type StageComboResult } from "./lib/selectionCombinations.ts";
 import { estimateSelection, allowedSelectionFlags, externalSelectionCampus, isSportsSelectionCourse, selectionFlag, selectionPreferenceLimit, type SelectionFlag, type VolunteerCounts } from "./lib/selectionRules.ts";
@@ -58,7 +58,7 @@ interface CourseSearchReply {
 }
 interface SelectionResponse {
   ok?: boolean;
-  message?: string;
+  code?: string;
   semester?: string;
   semesters?: string[];
   selected?: Record<string, unknown>[];
@@ -67,6 +67,11 @@ interface SelectionResponse {
   trainingPlan?: TrainingCourse[];
   missing?: string[];
 }
+
+class SelectionFeedback extends Error {}
+
+const selectionMessage = (error: unknown, fallback: string) =>
+  error instanceof SelectionFeedback ? error.message : ui(campusFailureText(error, fallback));
 
 interface ReviewItem {
   rating?: number | string;
@@ -505,7 +510,7 @@ export function PilotXkView({
   const [enrolledBusy, setEnrolledBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [readError, setReadError] = useState<{ text: string; signIn?: boolean } | null>(null);
 
   const [activeCourse, setActiveCourse] = useState<XkCourseRow | null>(null);
   const coursePresence = useFogPresence(activeCourse);
@@ -555,7 +560,7 @@ export function PilotXkView({
 
   const bootstrap = useCallback(async (targetSem?: string) => {
     if (!isReal) {
-      setErrMsg("离线演示模式仅支持本地备选课表");
+      setReadError({ text: ui("离线演示模式仅支持本地备选课表") });
       return;
     }
     const generation = ++selectionLoad.current;
@@ -563,15 +568,15 @@ export function PilotXkView({
     searchController.current?.abort();
     setLoading(false);
     setEnrolledBusy(true);
-    setErrMsg(null);
+    setReadError(null);
     const qs = new URLSearchParams({ ...(targetSem ? { semester: targetSem } : {}), ...(locale === "en-US" ? { locale } : {}) });
     const res = await pilotFetch(`/__pilot/xk/bootstrap${qs.size ? `?${qs}` : ""}`)
       .then((x) => x.json() as Promise<SelectionResponse>)
-      .catch(() => ({ ok: false as const, message: "连接选课服务失败" }));
+      .catch(() => ({ ok: false as const }));
     if (generation !== selectionLoad.current) return;
     setEnrolledBusy(false);
     if (!res.ok) {
-      setErrMsg(res.message || "选课服务暂不可用");
+      setReadError({ text: ui(campusFailureText(res, "选课服务暂不可用")), signIn: needsCampusSignIn(res) });
       return;
     }
     if (res.semester) {
@@ -605,9 +610,9 @@ export function PilotXkView({
     const qs = new URLSearchParams({ semester: term, scope: "selected", locale });
     const response = await pilotFetch(`/__pilot/xk/bootstrap?${qs}`);
     const reply = await response.json() as SelectionResponse;
-    if (!reply.ok) throw new Error(reply.message || ui("无法刷新已选课程"));
+    if (!reply.ok) throw new SelectionFeedback(ui(campusFailureText(reply, "无法刷新已选课程")));
     if (semesterRef.current !== term || generation !== selectionLoad.current) {
-      if (strict) throw new Error(ui("学期已切换，提交已暂停。"));
+      if (strict) throw new SelectionFeedback(ui("学期已切换，提交已暂停。"));
       return [];
     }
     const snapshot = [...(reply.selected ?? []), ...(reply.candidates ?? []).map(row => ({ ...row, isQueue: true }))].map(normalizeCourse);
@@ -622,7 +627,7 @@ export function PilotXkView({
     const controller = new AbortController();
     searchController.current = controller;
     setLoading(true);
-    setErrMsg(null);
+    setReadError(null);
     const text = query.trim();
     const codeLike = /^(?=.*\d)[\w-]{5,}$/i.test(text);
     const inferredCode = codeLike ? text.replace(/[-–]\d+$/, "") : "";
@@ -668,7 +673,7 @@ export function PilotXkView({
     if (generation !== searchLoad.current || controller.signal.aborted) return;
     setLoading(false);
     if (!res.ok || !res.value || res.value.pageKind === "unknown" || (targetPage > 1 && !res.value.rows?.length)) {
-      setErrMsg(ui(targetPage > 1 ? "此页未能加载，已保留原页。" : "课程检索失败，请重试。"));
+      setReadError({ text: ui(targetPage > 1 ? "此页未能加载，已保留原页。" : "课程检索失败，请重试。") });
       return;
     }
     setRows((res.value.rows ?? []).map(normalizeCourse));
@@ -882,8 +887,8 @@ export function PilotXkView({
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ semester, code: c.code, seq: c.seq, confirm: true, ...options }),
     });
-    const result = await response.json() as { ok?: boolean; message?: string; value?: { where?: "selected" | "queue" | "none" } };
-    if (!result.ok) throw new Error(result.message || ui("教务未确认此操作"));
+    const result = await response.json() as { ok?: boolean; code?: string; value?: { where?: "selected" | "queue" | "none" } };
+    if (!result.ok) throw new SelectionFeedback(ui(campusFailureText(result, "教务未确认此操作")));
     return result;
   };
   const refreshAfterWrite = async () => {
@@ -893,14 +898,14 @@ export function PilotXkView({
         if (queuePhase === false) await readVolunteer([...snapshot, ...rows, ...plan], true);
         else if (queuePhase === true) await refreshQueue([...snapshot, ...rows, ...plan], false);
       }
-    } catch (error) { onToast(error instanceof Error ? error.message : ui("无法刷新已选课程")); }
+    } catch (error) { onToast(selectionMessage(error, "无法刷新已选课程")); }
   };
   const runCourseWrite = async (operation: () => Promise<string>) => {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     setActionBusy(true);
     try { onToast(await operation()); }
-    catch (error) { onToast(error instanceof Error ? error.message : ui("教务未确认此操作")); }
+    catch (error) { onToast(selectionMessage(error, "教务未确认此操作")); }
     finally {
       try { await refreshAfterWrite(); }
       finally { actionInFlight.current = false; setActionBusy(false); }
@@ -946,7 +951,7 @@ export function PilotXkView({
         return message;
       } catch (error) {
         if (semesterRef.current !== semester || selectionLoad.current !== generation) return "";
-        setVolunteerFeedback(error instanceof Error ? error.message : ui("教务未确认此操作"));
+        setVolunteerFeedback(selectionMessage(error, "教务未确认此操作"));
         throw error;
       }
     });
@@ -1262,7 +1267,7 @@ export function PilotXkView({
     setSubmissionStatus("");
     let added = 0, queued = 0, dropped = 0, adjusted = 0, exited = 0, started = false;
     const assertSemester = () => {
-      if (semesterRef.current !== semester) throw new Error(ui("学期已切换，提交已暂停。"));
+      if (semesterRef.current !== semester) throw new SelectionFeedback(ui("学期已切换，提交已暂停。"));
     };
     const lineFor = (course: XkCourseRow) => `${courseTitle(course)} (${courseKey(course)})`;
     const summary = () => ui("选入 {added} 门，调整志愿 {adjusted} 门，退选 {dropped} 门，退出候补 {exited} 门，加入候补 {queued} 门。", { added, adjusted, dropped, exited, queued });
@@ -1322,7 +1327,7 @@ export function PilotXkView({
       }
       setSubmissionStatus(summary());
     } catch (error) {
-      setSubmissionStatus(`${ui("已暂停")} · ${error instanceof Error ? error.message : ui("教务未确认此操作")}${started ? " " + summary() : ""}`);
+      setSubmissionStatus(`${ui("已暂停")} · ${selectionMessage(error, "教务未确认此操作")}${started ? " " + summary() : ""}`);
     } finally {
       try { if (started) await refreshAfterWrite(); }
       finally { actionInFlight.current = false; setActionBusy(false); }
@@ -1347,9 +1352,10 @@ export function PilotXkView({
             {semesters.map(term => <option key={term} value={term}>{formatSemesterLabel(term)}</option>)}
           </select>}
           <button type="button" className="pilot-tool" disabled={enrolledBusy || actionBusy} onClick={() => void bootstrap(semester || undefined)}>{ui("刷新")}</button>
-          {errMsg && onNeedLogin && <button type="button" className="pilot-tool" onClick={onNeedLogin}>{ui("重新登录")}</button>}
+          {readError?.signIn && onNeedLogin && <button type="button" className="pilot-tool" onClick={onNeedLogin}>{ui("重新登录")}</button>}
         </div>
       </header>
+      {readError && <p className="pv-note" role="status">{readError.text}</p>}
       <div className="xk-summary">
         <button type="button" onClick={() => { setBrowse("selected"); setMobilePane("browse"); }}>
           {ui("已选 {count} 门 · {credits} 学分", { count: selectedCourses.length, credits: totalSelectedCredits })}

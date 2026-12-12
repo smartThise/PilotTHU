@@ -3,7 +3,6 @@ package app.pilotthu.device
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Insets
@@ -312,9 +311,9 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
     @Command fun openSettings(invoke: Invoke) {
         val kind = JSONObject(invoke.getRawArgs()).optString("kind")
         val intent = when {
-            kind == "capsule" && Build.VERSION.SDK_INT >= 36 -> Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
-            kind == "notification" || kind == "capsule" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            kind == "capsule" -> PilotSurfaces.promotionSettings(host)
+                ?: Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
+            kind == "notification" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
             kind == "location" && locationStatus(host.getSystemService(LocationManager::class.java)) == "services-off" ->
                 Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
@@ -386,13 +385,5 @@ class PilotDevicePlugin(private val host: Activity) : Plugin(host) {
         val target = PilotSurfaces.takeTarget(host)
         invoke.resolve(JSObject().put("target", target ?: JSONObject.NULL))
     }
-    @Command fun capsuleStatus(invoke: Invoke) {
-        val manager = host.getSystemService(NotificationManager::class.java)
-        status(invoke, when {
-            !PilotSurfaces.notificationsAllowed(host) -> "notifications-off"
-            Build.VERSION.SDK_INT >= 36 && manager.canPostPromotedNotifications() -> "promoted"
-            Build.VERSION.SDK_INT >= 36 -> "promotion-off"
-            else -> "standard"
-        })
-    }
+    @Command fun capsuleStatus(invoke: Invoke) = status(invoke, PilotSurfaces.capsuleStatus(host))
 }

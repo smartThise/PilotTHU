@@ -39,7 +39,7 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
   const listId = useId();
   const hintId = useId();
   const showHint = !value && (!voice || voice.phase === "idle");
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
   const [keyboardCursor, setKeyboardCursor] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const actionScroll = useRef<HTMLDivElement>(null);
@@ -94,16 +94,18 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
     }, options);
   };
 
-  useEffect(() => {
-    setCursor(0);
+  useLayoutEffect(() => {
+    setCursor(null);
     setKeyboardCursor(false);
   }, [value, active]);
 
-  const safeCursor = list.length > 0 ? Math.min(cursor, list.length - 1) : -1;
+  const activeIndex = !cursor ? -1 : list[cursor.index]?.id === cursor.id
+    ? cursor.index : list.findIndex(item => item.id === cursor.id);
+  const pickIndex = cursor ? activeIndex : list.length ? 0 : -1;
   useLayoutEffect(() => {
-    if (!active || !keyboardCursor || safeCursor < 0) return;
-    document.getElementById(`${listId}-${safeCursor}`)?.scrollIntoView({ block: "nearest" });
-  }, [active, keyboardCursor, listId, safeCursor]);
+    if (!active || !keyboardCursor || activeIndex < 0) return;
+    document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, activeIndex, keyboardCursor, listId]);
 
   useLayoutEffect(() => {
     if (active && hasActionPanel && actionScroll.current) actionScroll.current.scrollTop = 0;
@@ -127,35 +129,39 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
       }}
     >
       {panelVisible && (
-        <div id={listId} className={cx("pt-intents", !typed && "pt-intents--if", leaving && "is-leaving")}
+        <div className={cx("pt-intents", !typed && "pt-intents--if", leaving && "is-leaving")}
           inert={leaving || undefined} aria-hidden={leaving || undefined}
-          role={actionPanel || searchSummary ? "region" : "listbox"} aria-label={actionPanel ? "IFGO" : typed ? ui("搜索结果") : ui("IFGO 建议")}
+          role={hasActionPanel ? "region" : undefined} aria-label={hasActionPanel ? "IFGO" : undefined}
           onMouseDown={e => {
-            if (!actionPanel || (e.target as Element).closest("button")) e.preventDefault();
+            if (hasActionPanel) return;
+            const control = (e.target as Element).closest("button, a, input, select, textarea");
+            if (!control || control.getAttribute("role") === "option") e.preventDefault();
           }}>
           <div className="pt-intents-head">
-            {typed && !hasActionPanel && <span className="pt-intents-title">{ui("搜索结果")}</span>}
-            {(!typed || hasActionPanel || searchSummary || status) && <div className="pt-intents-brand">
-              <span className={cx("pilot-ifgo-wordmark", typed && !hasActionPanel && !status && "pt-intent-summary-wordmark")}>IFGO</span>
+            <div className="pt-intents-brand">
+              <span className="pilot-ifgo-wordmark">IFGO</span>
               {status && <span className="pt-intents-status" role="status">{status}</span>}
-            </div>}
+            </div>
           </div>
           {actionPanel ? <div key="action" ref={actionScroll} className="pt-intents-scroll pt-intents-scroll--action">{actionPanel}{searchSummary}</div> : <div key={typed ? "results" : "suggestions"} className={typed ? "pt-intents-scroll" : "pilot-ifgo-feed"}
             ref={typed ? undefined : viewport} data-short={!typed && list.length < 2 || undefined}>
             {searchSummary}
-            {list.length === 0 ? (
-              <div className="pt-intents-empty">{typed ? ui("没有匹配项") : ui("暂无建议")}</div>
-            ) : (
-              list.map((item, idx) => (
+            {!list.length && !status && <div className="pt-intents-empty" role="status">{typed ? ui("没有匹配项") : ui("暂无建议")}</div>}
+            <div id={listId} role="listbox" aria-label={typed ? ui("搜索结果") : ui("IFGO 建议")}>
+              {list.map((item, idx) => (
                 <button
                   key={`${item.id}:${idx}`}
                   id={`${listId}-${idx}`}
                   type="button"
                   role="option"
-                  aria-selected={idx === safeCursor}
-                  data-keyboard-active={keyboardCursor && idx === safeCursor || undefined}
-                  className={cx("pt-intent", typed ? idx === safeCursor && "is-selected" : "pilot-ifgo-line")}
-                  onPointerMove={() => { setCursor(idx); setKeyboardCursor(false); }}
+                  aria-selected={idx === activeIndex}
+                  data-keyboard-active={keyboardCursor && idx === activeIndex || undefined}
+                  className={cx("pt-intent", typed ? idx === activeIndex && "is-selected" : "pilot-ifgo-line")}
+                  onPointerMove={event => {
+                    if (event.pointerType !== "mouse") return;
+                    if (idx !== activeIndex) setCursor({ id: item.id, index: idx });
+                    setKeyboardCursor(false);
+                  }}
                   onClick={() => onPick(item.id)}
                 >
                   <span className="pt-intent-main">
@@ -169,8 +175,8 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
                     )}
                   </span>
                 </button>
-              ))
-            )}
+              ))}
+            </div>
             {!typed && <span ref={sentinel} className="pilot-ifgo-sentinel" aria-hidden="true" />}
           </div>}
         </div>
@@ -191,11 +197,11 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
             className="pt-orb-input"
             aria-label={ui("搜索校园功能")}
             aria-describedby={showHint ? hintId : undefined}
-            role="combobox"
-            aria-expanded={active}
-            aria-controls={active ? listId : undefined}
-            aria-activedescendant={active && !actionPanel && safeCursor >= 0 ? `${listId}-${safeCursor}` : undefined}
-            aria-autocomplete={actionPanel ? "none" : "list"}
+            role={hasActionPanel ? undefined : "combobox"}
+            aria-expanded={hasActionPanel ? undefined : active}
+            aria-controls={active && !hasActionPanel ? listId : undefined}
+            aria-activedescendant={active && !hasActionPanel && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+            aria-autocomplete={hasActionPanel ? undefined : "list"}
             value={value}
             readOnly={actionBusy}
             placeholder={voice?.phase === "listening" ? ui("正在听，松手结束…") : voice?.phase === "starting" ? ui("正在开启麦克风…") : ui("我想……")}
@@ -212,18 +218,17 @@ export function SearchOrb({ value, onChange, active, leaving, onActiveChange, su
             }}
             onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={(e) => {
-              if (actionPanel || composing.current || isImeKey(e.nativeEvent)) return;
-              if (e.key === "ArrowDown" && list.length > 0) {
+              if (!active || hasActionPanel || composing.current || isImeKey(e.nativeEvent)) return;
+              if ((e.key === "ArrowDown" || e.key === "ArrowUp") && list.length > 0) {
                 e.preventDefault();
+                const direction = e.key === "ArrowDown" ? 1 : -1;
+                const index = activeIndex >= 0 ? (activeIndex + direction + list.length) % list.length
+                  : direction === 1 ? 0 : list.length - 1;
                 setKeyboardCursor(true);
-                setCursor((c) => (c + 1) % list.length);
-              } else if (e.key === "ArrowUp" && list.length > 0) {
+                setCursor({ id: list[index]!.id, index });
+              } else if (e.key === "Enter" && pickIndex >= 0) {
                 e.preventDefault();
-                setKeyboardCursor(true);
-                setCursor((c) => (c - 1 + list.length) % list.length);
-              } else if (e.key === "Enter" && safeCursor >= 0 && list[safeCursor]) {
-                e.preventDefault();
-                onPick(list[safeCursor]!.id);
+                onPick(list[pickIndex]!.id);
                 inputRef.current?.blur();
               }
             }}

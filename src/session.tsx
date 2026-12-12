@@ -3,15 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface TwoFactorMethodInfo {
   type: string;
-  name?: string;
-  detail?: string;
+  phoneSuffix?: string;
 }
 
 export interface TwoFactorState {
   pending?: boolean;
   selected?: string | null;
   methods: TwoFactorMethodInfo[];
-  message?: string;
 }
 
 export interface SessionSnapshot {
@@ -41,19 +39,17 @@ interface RawAuthSession {
   twoFactor?: {
     pending?: boolean;
     selected?: string | null;
-    methods?: Array<{ type?: string; name?: string; detail?: string }>;
-    message?: string;
+    methods?: Array<{ type?: string; detail?: string }>;
   } | null;
 }
 
 interface AuthApiResponse {
   ok?: boolean;
   code?: string;
-  message?: string;
   hasCredentials?: boolean;
   dataDir?: string;
   value?: RawAuthSession & {
-    methods?: Array<{ type?: string; name?: string; detail?: string }>;
+    methods?: Array<{ type?: string; detail?: string }>;
     selected?: string | null;
   };
   session?: RawAuthSession;
@@ -71,29 +67,25 @@ const ERROR_TEXT = {
   ANDROID_CREDENTIAL_STORAGE_FAILED: "系统未能保存登录信息，请解锁设备后重试",
   AUTH_LOGIN_IN_PROGRESS: "已有登录请求正在进行，请稍候",
   AUTH_RATE_LIMITED: "尝试过于频繁，请稍后再试",
-  UNAUTHORIZED: "本地会话凭证已失效，请重启 PilotTHU 应用",
+  UNAUTHORIZED: "请重新打开 PilotTHU 后再登录",
   CONFIRMATION_REQUIRED: "该操作需要确认",
-  BACKEND_UNREACHABLE: "无法连接到 PilotTHU 独立后端服务",
+  BACKEND_UNREACHABLE: "暂时无法连接校园服务，请稍后重试",
 } as const;
 
-function friendlyError(code?: string, fallback?: string): string {
-  if (code && code in ERROR_TEXT) return ERROR_TEXT[code as keyof typeof ERROR_TEXT];
-  if (fallback && fallback.trim() && fallback !== code) return fallback.trim();
-  return code ? `登录未完成 (${code})` : "登录未完成，请稍后重试";
+function friendlyError(code?: string): string {
+  if (code && Object.hasOwn(ERROR_TEXT, code)) return ERROR_TEXT[code as keyof typeof ERROR_TEXT];
+  return "登录未完成，请稍后重试";
 }
 
 function parseMethods(raw: unknown): TwoFactorMethodInfo[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .map((m) => {
-      const obj = (m ?? {}) as { type?: unknown; name?: unknown; detail?: unknown };
+      const obj = (m ?? {}) as { type?: unknown; detail?: unknown };
       const type = String(obj.type ?? "").trim();
       if (!type) return null;
-      return {
-        type,
-        ...(typeof obj.name === "string" && obj.name ? { name: obj.name } : {}),
-        ...(typeof obj.detail === "string" && obj.detail ? { detail: obj.detail } : {}),
-      };
+      const phoneSuffix = typeof obj.detail === "string" ? /^发送至\s+[+\d*\s-]*(\d{4})$/.exec(obj.detail.trim())?.[1] : undefined;
+      return { type, ...(phoneSuffix ? { phoneSuffix } : {}) };
     })
     .filter((x): x is TwoFactorMethodInfo => x !== null);
 }
@@ -106,8 +98,7 @@ function toTwoFactor(session?: RawAuthSession | null, value?: AuthApiResponse["v
   return {
     pending: true,
     selected: (tf?.selected ?? value?.selected ?? methods[0]?.type ?? null) as string | null,
-    methods: methods.length > 0 ? methods : [{ type: "sms", name: "短信验证码" }],
-    ...(typeof tf?.message === "string" && tf.message ? { message: tf.message } : {}),
+    methods: methods.length > 0 ? methods : [{ type: "sms" }],
   };
 }
 
@@ -179,13 +170,13 @@ export function RealSessionHost({
       setStatus("2fa");
       setUser(typeof sess?.account === "string" ? sess.account : null);
       setTwoFactor(tf);
-      setError(res.ok === false ? friendlyError(res.code, res.message) : null);
+      setError(res.ok === false ? friendlyError(res.code) : null);
       return "2fa" as const;
     }
     setStatus("logged-out");
     setUser(typeof sess?.account === "string" ? sess.account : null);
     setTwoFactor(null);
-    setError(res.ok === false ? friendlyError(res.code, res.message) : null);
+    setError(res.ok === false ? friendlyError(res.code) : null);
     return "logged-out" as const;
   }, []);
 
@@ -241,7 +232,7 @@ export function RealSessionHost({
       try {
         const res = await postAuth({ action: "choose", type });
         setTwoFactor((prev) => (prev ? { ...prev, selected: type } : prev));
-        if (res.ok === false) setError(friendlyError(res.code, res.message));
+        if (res.ok === false) setError(friendlyError(res.code));
         else applyResponse(res, false);
       } catch {
         setError(ERROR_TEXT.BACKEND_UNREACHABLE);
@@ -255,7 +246,7 @@ export function RealSessionHost({
       setError(null);
       try {
         const res = await postAuth({ action: "send", type });
-        if (res.ok === false) setError(friendlyError(res.code, res.message));
+        if (res.ok === false) setError(friendlyError(res.code));
       } catch {
         setError(ERROR_TEXT.BACKEND_UNREACHABLE);
       }

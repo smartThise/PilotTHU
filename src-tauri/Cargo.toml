@@ -1,6 +1,6 @@
 [package]
 name = "pilotthu"
-version = "0.0.1"
+version = "0.0.2"
 description = "PilotTHU standalone minimal shell for Tsinghua campus workflows"
 edition = "2021"
 default-run = "pilotthu"

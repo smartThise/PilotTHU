@@ -503,7 +503,7 @@ function loadingManifest(ref: EntityRef, kicker: string, kickerRef?: EntityRef):
         "EmptyOrError",
         240,
         90,
-        { label: "状态", title: "正在读取……", detail: "按需从 PilotTHU 本地服务拉取实时数据。", fullWidth: true },
+        { label: "", title: translate("正在加载…"), fullWidth: true },
         { essential: true },
       ),
     ],
@@ -521,7 +521,7 @@ function errorManifest(ref: EntityRef, kicker: string, kickerRef?: EntityRef): A
         "EmptyOrError",
         240,
         110,
-        { title: "", actionLabel: "重新读取", action: "retry-domain", fullWidth: true },
+        { label: "", title: translate("暂时无法加载"), actionLabel: translate("重试"), action: "retry-domain", fullWidth: true },
         { essential: true },
       ),
     ],
@@ -539,7 +539,7 @@ function demoOnlyManifest(ref: EntityRef, kicker: string, desc: string): AtomMan
         "EmptyOrError",
         240,
         96,
-        { label: "离线演示", title: "真机模式可用", detail: "当前是脱敏离线演示数据，打开带 ?real=1 的地址即可实时读取这项校园数据。", fullWidth: true },
+        { label: "", title: translate("登录后可查看"), detail: translate("在设置中登录清华账号。"), fullWidth: true },
         { essential: true },
       ),
     ],
@@ -933,16 +933,6 @@ function hubAllManifest(data: PilotData, ui: DomainUiState): AtomManifest {
         },
         { essential: true },
       ),
-      atom("desktop-only", "KeyValueGrid", 260, 100, {
-        label: "仅桌面端原生提供或已刻意移除",
-        fullWidth: true,
-        defaultFolded: true,
-        rows: [
-          { key: "洗衣机 / 访客 / 阳光长跑", value: "洗衣机与入校预约已内置；阳光长跑暂未开放只读接口" },
-          { key: "写操作（提交/充值/预约/发信）", value: "浏览器桥严格只读拦截，写入请在桌面端或 CLI 确认执行" },
-          { key: "OH / 清小搭助手", value: "已按 PilotTHU 设定移除，由轻量决策系统接管入口与排布" },
-        ],
-      }),
     ],
   };
 }

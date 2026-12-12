@@ -326,11 +326,14 @@ function ZipViewer({ bytes }: { bytes: Uint8Array }) {
   const parsed = useMemo(() => {
     try {
       const entries = readZipEntries(bytes);
-      return { entries, root: buildZipTree(entries), error: null as string | null };
+      return { entries, root: buildZipTree(entries), error: null };
     } catch (e) {
-      return { entries: [] as ZipEntry[], root: null, error: e instanceof Error ? e.message : "压缩包解析失败" };
+      return { entries: [] as ZipEntry[], root: null, error: e };
     }
   }, [bytes]);
+  useEffect(() => {
+    if (!parsed.root) reportPilotError("file.archive", parsed.error);
+  }, [parsed]);
 
   useEffect(() => {
     return () => {
@@ -353,11 +356,12 @@ function ZipViewer({ bytes }: { bytes: Uint8Array }) {
       setSelectedEntry({ name: entry.name, text });
     } catch (error) {
       reportPilotError("file.archive", error);
+      setSelectedEntry({ name: entry.name, err: "暂时无法预览此文件" });
     }
   };
 
   const entryByPath = useMemo(() => new Map(parsed.entries.map((e) => [e.name.replace(/^\/+/, ""), e])), [parsed.entries]);
-  if (parsed.error || !parsed.root) return null;
+  if (!parsed.root) return <p className="pfp-state">{ui("暂时无法预览此文件")}</p>;
   const node = resolveZipNode(parsed.root, dirPath) ?? parsed.root;
   const children = node.children ?? [];
   const dirs = children.filter((c) => c.isDir);
@@ -413,7 +417,7 @@ function ZipViewer({ bytes }: { bytes: Uint8Array }) {
             </button>
           </div>
           {selectedEntry.err ? (
-            <div className="pfp-state">{selectedEntry.err}</div>
+            <div className="pfp-state">{ui(selectedEntry.err)}</div>
           ) : selectedEntry.imgUrl ? (
             <img src={selectedEntry.imgUrl} alt={selectedEntry.name} className="pfp-img" />
           ) : (
@@ -427,7 +431,7 @@ function ZipViewer({ bytes }: { bytes: Uint8Array }) {
 
 type LoadedContent =
   | { kind: "loading" }
-  | { kind: "error"; message: string }
+  | { kind: "error" }
   | { kind: "pdf"; bytes: Uint8Array; size: number }
   | { kind: "image"; objectUrl: string; size: number }
   | { kind: "audio"; objectUrl: string; size: number }
@@ -476,12 +480,8 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
       const res = await pilotFetch(url, { signal: ctrl.signal });
       const ct = (res.headers.get("content-type") || "").toLowerCase();
       if (!res.ok) {
-        let msg = `读取失败 (${res.status})`;
-        if (ct.includes("application/json")) {
-          const j = (await res.json().catch(() => null)) as { message?: string } | null;
-          if (j?.message) msg = j.message;
-        }
-        if (alive) setContent({ kind: "error", message: msg });
+        if (ct.includes("application/json")) await res.json().catch(() => null);
+        if (alive) setContent({ kind: "error" });
         return;
       }
       const ab = await res.arrayBuffer();
@@ -562,7 +562,7 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
       setContent({ kind: "binary", size, mime: ct || "application/octet-stream" });
     })().catch((e) => {
       if (alive && e?.name !== "AbortError") {
-        setContent({ kind: "error", message: "文件加载失败，请检查网络连接或直接下载" });
+        setContent({ kind: "error" });
       }
     });
 
@@ -619,9 +619,10 @@ export function FilePreviewView({ name, url, downloadUrl, subtitle, onClose, emb
       </div>
 
       <div className="pfp-body">
-        {content.kind === "loading" && <div className="pfp-state">正在读取文件……</div>}
+        {content.kind === "loading" && <div className="pfp-state">{ui("正在打开文件…")}</div>}
         {content.kind === "error" && (
           <div className="pfp-state">
+            <p>{ui("暂时无法预览此文件")}</p>
             <CampusDownload className="pt-pill pt-pill--sm pfp-dl" href={dlHref} name={name}>
               {ui("尝试下载原文件")}
             </CampusDownload>

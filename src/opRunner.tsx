@@ -1,4 +1,5 @@
-import { pilotFetch } from "./diagnostics.ts";
+import { campusFailureText, pilotFetch } from "./diagnostics.ts";
+import { ui } from "@pilotthu/gui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface ParamSchema {
@@ -220,7 +221,7 @@ export function PilotOpRunner({
   const [busy, setBusy] = useState(false);
   const [armedArgs, setArmedArgs] = useState<unknown[] | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [result, setResult] = useState<{ ok: boolean; latencyMs: number; value?: unknown; error?: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; value?: unknown; error?: string } | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const autoRanRef = useRef<string>("");
 
@@ -270,31 +271,29 @@ export function PilotOpRunner({
     async (args: unknown[], confirm: boolean) => {
       if (!op) return;
       if (!isReal) {
-        setResult({ ok: false, latencyMs: 0, error: "当前为离线演示模式，切到真实数据后即可执行该能力" });
+        setResult({ ok: false, error: "登录清华账号后可继续" });
         return;
       }
       if (op.mutation && !allowMutations) {
-        setResult({ ok: false, latencyMs: 0, error: "已在设置中暂停写入权限，开启后再执行" });
+        setResult({ ok: false, error: "已在设置中暂停写入权限，开启后再执行" });
         return;
       }
       setBusy(true);
       setArmedArgs(null);
-      const t0 = Date.now();
       try {
         const res = await pilotFetch("/__pilot/real/call", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ method: op.name, args, confirm }),
         });
-        const payload = (await res.json()) as { ok?: boolean; value?: unknown; message?: string; code?: string };
-        const latencyMs = Date.now() - t0;
+        const payload = (await res.json()) as { ok?: boolean; value?: unknown; code?: string };
         if (payload.ok) {
-          setResult({ ok: true, latencyMs, value: payload.value });
+          setResult({ ok: true, value: payload.value });
         } else {
-          setResult({ ok: false, latencyMs, error: payload.message || "执行未成功，请检查参数或校园会话" });
+          setResult({ ok: false, error: campusFailureText(payload, op.mutation ? "暂未确认操作结果，请先核对" : "暂时无法读取，请重试") });
         }
       } catch {
-        setResult({ ok: false, latencyMs: Date.now() - t0, error: "无法连接到 PilotTHU 独立后端服务" });
+        setResult({ ok: false, error: op.mutation ? "暂未确认操作结果，请先核对" : "暂时无法读取，请重试" });
       } finally {
         setBusy(false);
       }
@@ -314,8 +313,8 @@ export function PilotOpRunner({
     return (
       <div className="pilot-op-wrap">
         <div className="pilot-op-head">
-          <div className="pilot-op-title">能力未就绪</div>
-          <div className="pilot-op-desc">尚未从 PilotTHU 本地服务读取到该操作定义，请确认服务在线后返回重试。</div>
+          <div className="pilot-op-title">{ui("暂时无法打开")}</div>
+          <div className="pilot-op-desc">{ui("请返回后重试")}</div>
         </div>
       </div>
     );
@@ -347,7 +346,7 @@ export function PilotOpRunner({
     displayTitle && displayTitle.trim() && displayTitle.trim() !== op.name
       ? displayTitle.trim()
       : metaInfo?.title ?? op.name;
-  const descText = (metaInfo?.desc ?? (op.description && op.description !== op.name ? op.description : "")).replace(/\s*\u00b7\s*/g, ", ");
+  const descText = metaInfo?.desc;
 
   return (
     <div className="pilot-op-wrap">
@@ -429,6 +428,7 @@ export function PilotOpRunner({
       )}
 
       {errMsg && <div className="pilot-op-err">{errMsg}</div>}
+      {result?.ok === false && result.error && <p className="pilot-op-err" role="status">{ui(result.error)}</p>}
 
       {armedArgs ? (
         <div className="pilot-op-confirm">
@@ -470,7 +470,6 @@ export function PilotOpRunner({
               >
                 复制
               </button>
-              <span className="pilot-op-meta">{result.latencyMs} ms</span>
             </>
           )}
         </div>
@@ -501,9 +500,9 @@ export function PilotOpRunner({
                 {rows.length > 60 && <div className="pilot-op-empty">共 {rows.length} 条，点上方「原始 JSON」查看全部</div>}
               </div>
             )
-          ) : (
+          ) : rawOpen ? (
             <pre className="pilot-op-pre">{jsonText}</pre>
-          )}
+          ) : <div className="pilot-op-empty">{ui("操作已完成")}</div>}
         </div>
       )}
     </div>

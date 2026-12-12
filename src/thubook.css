@@ -45,9 +45,6 @@
 .pilot-knowledge-sources button:is(:hover, :focus-visible) { background: var(--pt-surface-3, #8883); }
 .pilot-knowledge-sources button :is(span, small) { margin-inline-start: .35rem; opacity: .72; font-size: inherit; }
 .pt-intents-scroll:has(> .pilot-knowledge) > .pt-intents-empty { display: none; }
-.pt-intents .pt-intent-summary-wordmark { display: none; }
-.pt-intents:has(.pilot-knowledge) .pt-intent-summary-wordmark { display: inline-block; }
-.pt-intents:has(.pilot-knowledge) .pt-intents-title { display: none; }
 .pilot-shell:has(.pilot-knowledge) .pilot-orb-mist {
   background: radial-gradient(ellipse at 54% 74%, #8296d61a, transparent 55%),
     linear-gradient(to bottom, rgba(var(--pt-bg-rgb), .72), rgba(var(--pt-bg-rgb), .95) 39%, rgb(var(--pt-bg-rgb)));

@@ -51,7 +51,7 @@ import { loadStartupPage, saveStartupPage, startupEntity, type StartupPage } fro
 import { useSearchVoice } from "./searchVoice.ts";
 import { CampusCalendar } from "./CampusCalendar.tsx";
 import { CampusMessages, CAMPUS_NEWS, EXAM_SCHEDULE } from "./CampusMessages.tsx";
-import { agendaDate, buildCampusAgenda, calendarRef, campusDate, type CampusAgendaData, type CampusEvent, type CampusExam } from "./campusAgenda.ts";
+import { agendaDate, buildCampusAgenda, calendarRef, campusDate, campusWeek, type CampusAgendaData, type CampusEvent, type CampusExam } from "./campusAgenda.ts";
 import { TimetableIfgo, type CourseTab } from "./TimetableIfgo.tsx";
 import { LearnOverview } from "./LearnOverview.tsx";
 import { ifgoDeadlineLabel, ifgoDeadlineLearningWeight, ifgoDeadlinePriority, prioritizeIfgoDeadlines } from "./ifgoDeadline.ts";
@@ -457,6 +457,30 @@ export function PilotApp() {
       });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const view = window.visualViewport;
+    const shell = root.current;
+    if (!view || !shell) return;
+    const update = () => {
+      const bounds = shell.getBoundingClientRect();
+      const visualBottom = view.offsetTop + view.height;
+      if (view.scale === 1) {
+        shell.style.setProperty("--pilot-viewport-bottom", `${Math.max(0, bounds.bottom - visualBottom)}px`);
+        shell.style.setProperty("--pilot-visible-height", `${Math.max(0, Math.min(bounds.bottom, visualBottom) - Math.max(bounds.top, view.offsetTop))}px`);
+      } else {
+        shell.style.removeProperty("--pilot-viewport-bottom");
+        shell.style.removeProperty("--pilot-visible-height");
+      }
+    };
+    view.addEventListener("resize", update);
+    view.addEventListener("scroll", update);
+    update();
+    return () => {
+      view.removeEventListener("resize", update);
+      view.removeEventListener("scroll", update);
+    };
   }, []);
 
   /* 桌面快捷键：⌘K / Ctrl+K 或非输入态按 / 立刻聚焦底部命令胶囊 */
@@ -1906,15 +1930,19 @@ export function PilotApp() {
   const agendaEntry = agendaKey ? domainStore[agendaKey] : undefined;
   const agendaData = (agendaEntry?.data ?? {}) as CampusAgendaData;
 
+  const androidAgendaEntry = domainStore[`hub:agenda:${campusWeek(campusDate(new Date(deadlineOrderAt)))}`];
   const androidSnapshot = useMemo(() => permissionPlatform === "android" ? buildHomeSnapshot({
     data,
-    agenda: (activeAgendaEntry?.data ?? {}) as CampusAgendaData,
+    agenda: {
+      ...(androidAgendaEntry?.data as CampusAgendaData | undefined),
+      ...(examRows && { exams: examRows }),
+    },
     active: mode === "real" && real.status === "ready" && !loginOpen,
     demo: !wantReal && !loginOpen,
     capsule: capsuleEnabled,
     now: deadlineOrderAt,
-    suggestion: ifSuggestions[0],
-  }) : undefined, [permissionPlatform, activeAgendaEntry, capsuleEnabled, data, deadlineOrderAt, ifSuggestions, loginOpen, mode, real.status, wantReal]);
+    suggestions: ifSuggestions,
+  }) : undefined, [permissionPlatform, androidAgendaEntry, examRows, capsuleEnabled, data, deadlineOrderAt, ifSuggestions, loginOpen, mode, real.status, wantReal]);
   const openAndroidTarget = useCallback((target: AndroidTarget) => {
     setSettingsOpen(false);
     setQuery("");
@@ -1924,7 +1952,10 @@ export function PilotApp() {
     setTimetableEvent(null);
     if (target === "ifgo") { setOrbActive(true); return; }
     setOrbActive(false);
-    const ref = target === "card" ? data.card.ref : target === "timetable" ? data.schedule.ref : resolveOption(data, "hub:homeworks");
+    if (target.startsWith("calendar:")) { openEntity(calendarRef(target.slice("calendar:".length))); return; }
+    const homework = target.startsWith("homework:") ? data.homeworks.find(item => item.ref.id === target.slice(9)) : undefined;
+    const ref = target === "card" ? data.card.ref : target === "timetable" ? data.schedule.ref
+      : homework?.ref ?? resolveOption(data, "hub:homeworks");
     if (ref) openEntity(ref);
   }, [data, openEntity, openMessages]);
   useAndroidSurfaces(androidSnapshot, canvasInteractive && !guideVisible, openAndroidTarget);
@@ -2154,7 +2185,7 @@ export function PilotApp() {
               if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             }}
           />
-          <div className="pilot-orb-pin">
+          <div className="pilot-orb-pin" data-expanded={Boolean(orbPresence.content) || undefined}>
             <div className="pilot-orb-bar" data-search-open={orbActive}>
               <SearchOrb
                 value={orbPresence.content?.query ?? query}
@@ -2169,7 +2200,7 @@ export function PilotApp() {
                   !orbPlan?.steps.some(step => step.tool === "knowledge" || step.tool === "washers")
                   ? renderKnowledge(orbPresence.content.query, "handbook", 180, true) : undefined}
                 actionBusy={intentBusy}
-                status={orbActive ? modelStatus : undefined}
+                status={orbActive ? modelStatus ?? (planning || llmState.pending && llmState.query === query.trim() ? ui("模型搜索中") : undefined) : undefined}
                 voice={voiceControl}
                 onPick={query.trim() ? pick : pickPrediction}
               />

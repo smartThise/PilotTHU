@@ -23,6 +23,7 @@ const CAPABILITIES = {
   "knowledge": "从 THUBook 校园手册查公开知识，包括场所开门、关门时间。input: question(只包含此查询的原始问题及具体场所), hoursOn(后续步骤要使用公布时段的日期 YYYY-MM-DD)。returns: hours(与回答范围一致的日期、地点及公布时段，供日程引用)。",
 } as const;
 type Tool = keyof typeof CAPABILITIES;
+class PlanFeedback extends Error {}
 export const IFGO_CAPABILITIES = Object.entries(CAPABILITIES).map(([id, description]) => id + " " + description).join("\n");
 
 type Values = Record<string, unknown>;
@@ -109,7 +110,7 @@ export type IfgoResult =
 export type IfgoRead = <T>(method: string, args: unknown[], signal: AbortSignal) => Promise<T>;
 export type IfgoEnvironment = { query: string; today: string; now: number; data: PilotData; signal: AbortSignal; read: IfgoRead;
   bookings?: Readonly<Record<string, LibraryBooking>>; lookupKnowledge?: KnowledgeLookup; washerBuilding?: WasherBuilding | null;
-  readWashers?: typeof fetchWasherData };
+  readWashers?: typeof fetchWasherData; onError?: (tool: Tool, error: unknown) => void };
 
 const READ_LABELS: Record<Tool, string> = {
   classrooms: "空教室查询", agenda: "日程", pick: "选择时段", calendar: "添加日程",
@@ -133,7 +134,7 @@ const dayOffset = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86
 function windowOf(input: Values, today: string) {
   const date = dateValue(input.date) || today;
   const endDate = dateValue(input.endDate) || date;
-  if (endDate < date || dayOffset(endDate, date) > 31) throw new Error("请缩小查询日期范围");
+  if (endDate < date || dayOffset(endDate, date) > 31) throw new PlanFeedback("请缩小查询日期范围");
   return { date, endDate };
 }
 
@@ -185,7 +186,7 @@ async function classrooms(input: Values, env: IfgoEnvironment): Promise<StepOutp
       }
     }
   }
-  if (!verifiedDays) throw new Error("教务未提供这段日期的教室数据");
+  if (!verifiedDays) throw new PlanFeedback("教务未提供这段日期的教室数据");
   return { values: { slots, date, endDate }, card: { kind: "classrooms", date, endDate, building: building.name, floor, room,
     periods: periods.map(slot => slot.index), rows } };
 }
@@ -261,7 +262,7 @@ async function pick(input: Values, env: IfgoEnvironment): Promise<StepOutput> {
     return [{ ...slot, start: asClock(candidate), end: asClock(duration ? candidate + duration : end) }];
   }).sort((a, b) => (a.date + a.start + a.location).localeCompare(b.date + b.start + b.location));
   const slot = input.order === "latest" ? feasible.at(-1) : feasible[0];
-  if (!slot) throw new Error("没有找到符合条件的时段");
+  if (!slot) throw new PlanFeedback("没有找到符合条件的时段");
   return { values: { slot, ...slot }, card: { kind: "slot", slot } };
 }
 
@@ -272,7 +273,7 @@ function calendar(input: Values): StepOutput {
     const opening = input.at === "opening";
     const boundary = clockMinutes(timeValue(opening ? hours.opensAt : input.at === "closing" ? hours.closesAt : ""));
     if (!date || !hours.venue || boundary === null || (input.date !== undefined && input.date !== date)) {
-      throw new Error("暂时无法核对日程要用的开放时间");
+      throw new PlanFeedback("暂时无法核对日程要用的开放时间");
     }
     const startMinutes = boundary + (integer(input.delay, 0, 1440) ?? 0);
     const firstEnd = opening ? clockMinutes(hours.firstClosesAt) : null;
@@ -280,7 +281,7 @@ function calendar(input: Values): StepOutput {
     const requestedEnd = startMinutes + (duration ?? 30);
     const endMinutes = Math.min(requestedEnd, firstEnd ?? 1439);
     if (endMinutes <= startMinutes || (duration !== undefined && endMinutes !== requestedEnd)) {
-      throw new Error(firstEnd !== null ? "日程超出手册公布的时段" : "请确认跨天的日程时间");
+      throw new PlanFeedback(firstEnd !== null ? "日程超出手册公布的时段" : "请确认跨天的日程时间");
     }
     return { values: {}, card: { kind: "everyday", intent: {
       kind: "calendar", title: string(input.title) || hours.venue, date, start: asClock(startMinutes), end: asClock(endMinutes),
@@ -293,7 +294,7 @@ function calendar(input: Values): StepOutput {
     const location = string(booking.location, 260);
     const start = timeValue(booking.start);
     const end = timeValue(booking.end);
-    if (!date || !location || !start || end <= start) throw new Error("暂时无法核对预约时间");
+    if (!date || !location || !start || end <= start) throw new PlanFeedback("暂时无法核对预约时间");
     return { values: {}, card: { kind: "everyday", intent: { kind: "calendar",
       title: string(input.title) || location, date, start, end, location, allDay: false } } };
   }
@@ -302,15 +303,15 @@ function calendar(input: Values): StepOutput {
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)) : undefined;
   const after = candidates ? (input.occurrence === "last" ? candidates.at(-1)
     : input.occurrence === "first" || candidates.length === 1 ? candidates[0] : undefined) : slotOf(input.after);
-  if (input.slot !== undefined && !slot) throw new Error("上一步没有可用的日程时间");
-  if (input.after !== undefined && !after) throw new Error(candidates && candidates.length > 1 ? "需要明确日程跟在哪一项之后" : "上一步没有可用的日程时间");
+  if (input.slot !== undefined && !slot) throw new PlanFeedback("上一步没有可用的日程时间");
+  if (input.after !== undefined && !after) throw new PlanFeedback(candidates && candidates.length > 1 ? "需要明确日程跟在哪一项之后" : "上一步没有可用的日程时间");
   const afterStart = after ? clockMinutes(after.end)! + (integer(input.delay, 0, 1440) ?? 0) : undefined;
   const duration = integer(input.duration, 1, 1440);
-  if (afterStart !== undefined && (afterStart >= 1440 || afterStart + (duration ?? 0) >= 1440)) throw new Error("请确认跨天的日程时间");
+  if (afterStart !== undefined && (afterStart >= 1440 || afterStart + (duration ?? 0) >= 1440)) throw new PlanFeedback("请确认跨天的日程时间");
   const date = slot?.date || after?.date || dateValue(input.date);
   const start = slot?.start || (afterStart === undefined ? timeValue(input.start) : asClock(afterStart));
   const end = slot?.end || (afterStart === undefined || duration === undefined ? timeValue(input.end) : asClock(afterStart + duration));
-  if (slot && (start < slot.start || end > slot.end || end <= start)) throw new Error("日程时段超出查询结果");
+  if (slot && (start < slot.start || end > slot.end || end <= start)) throw new PlanFeedback("日程时段超出查询结果");
   const location = slot?.location || string(input.location) || after?.location || "";
   const title = string(input.title) || slot?.title || location;
   return { values: {}, card: { kind: "everyday", intent: {
@@ -320,10 +321,10 @@ function calendar(input: Values): StepOutput {
 
 function action(input: Values, env: IfgoEnvironment, kind: "recharge" | "seat"): StepOutput {
   const quote = string(input.quote, env.query.length).normalize("NFKC");
-  if (!quote || !env.query.normalize("NFKC").includes(quote)) throw new Error("请确认该操作的原始请求");
+  if (!quote || !env.query.normalize("NFKC").includes(quote)) throw new PlanFeedback("请确认该操作的原始请求");
   const intent = parseCampusIntent(quote, env.today);
   if (intent?.kind !== kind || (intent.kind === "recharge" && intent.amount && validRechargeAmount(intent.amount) === undefined))
-    throw new Error("请确认该操作的必要信息");
+    throw new PlanFeedback("请确认该操作的必要信息");
   if (intent.kind === "seat") {
     const part: SeatVisitPreference["part"] = input.part === "morning" || input.part === "afternoon" || input.part === "evening" ? input.part : undefined;
     const hasClock = /\d{1,2}:\d{2}|[\d零一二两三四五六七八九十]+\s*[点时]|\b\d{1,2}\s*(?:am|pm)\b/i.test(quote);
@@ -337,7 +338,7 @@ function action(input: Values, env: IfgoEnvironment, kind: "recharge" | "seat"):
 
 function scopedRead(input: Values): StepOutput {
   const view = input.view as ReadKind;
-  if (!["deadlines", "balance", "files", "notices", "inbox", "services"].includes(view)) throw new Error("当前查询暂不可用");
+  if (!["deadlines", "balance", "files", "notices", "inbox", "services"].includes(view)) throw new PlanFeedback("当前查询暂不可用");
   const topic = string(input.courseTopic);
   return { values: {}, card: { kind: "everyday", intent: {
     kind: "read", view, query: topic || string(input.keyword), courseTopic: topic || undefined,
@@ -379,7 +380,7 @@ const execute = {
   read: scopedRead,
   knowledge: async (input: Values, env: IfgoEnvironment): Promise<StepOutput> => {
     const result = await env.lookupKnowledge?.(string(input.question, 280) || env.query, dateValue(input.hoursOn) || undefined, env.signal);
-    if (!result || result.unavailable) throw new Error("暂时无法读取手册");
+    if (!result || result.unavailable) throw new PlanFeedback("暂时无法读取手册");
     return { values: result.hours ? { hours: result.hours } : {}, card: { kind: "knowledge", result } };
   },
 };
@@ -400,27 +401,27 @@ export async function runIfgoPlan(plan: IfgoPlan, env: IfgoEnvironment, publish:
     return request;
   } };
   const resolved = (id: string, ancestors: string[] = []): Promise<StepOutput> => {
-    if (ancestors.includes(id)) return Promise.reject(new Error("任务之间的依赖无法解析"));
+    if (ancestors.includes(id)) return Promise.reject(new PlanFeedback("任务之间的依赖无法解析"));
     const step = byId.get(id);
-    if (!step) return Promise.reject(new Error("任务缺少需要的查询结果"));
+    if (!step) return Promise.reject(new PlanFeedback("任务缺少需要的查询结果"));
     const prior = running.get(id);
     if (prior) return prior;
     const result = (async () => {
       const input = Object.fromEntries(await Promise.all(Object.entries(step.input).map(async ([key, value]) => {
         const ref = reference(value);
         if (!ref) {
-          if (requiresLookup[step.tool]?.includes(key)) throw new Error("该步骤需要实际查询结果");
+          if (requiresLookup[step.tool]?.includes(key)) throw new PlanFeedback("该步骤需要实际查询结果");
           return [key, value] as const;
         }
         let output: StepOutput;
         try { output = await resolved(ref.step, [...ancestors, id]); }
         catch (error) {
           if (error instanceof WaitingForConfirmation) throw error;
-          throw new Error("前一步没有返回可用结果");
+          throw new PlanFeedback("前一步没有返回可用结果");
         }
         const field = ref.field || key;
         if (step.tool === "calendar" && key === "hours" && (byId.get(ref.step)?.tool !== "knowledge" || field !== "hours")) {
-          throw new Error("日程需要引用可核对的开放时间");
+          throw new PlanFeedback("日程需要引用可核对的开放时间");
         }
         if (field === "booking" && output.card?.kind === "action" && output.card.intent.kind === "seat") {
           const booking = env.bookings?.[ref.step];
@@ -428,7 +429,7 @@ export async function runIfgoPlan(plan: IfgoPlan, env: IfgoEnvironment, publish:
           return [key, booking] as const;
         }
         if (!Object.hasOwn(output.values, field)) {
-          throw new Error(key === "hours" ? "手册里没有能核对的开放时段" : "前一步没有返回所需信息");
+          throw new PlanFeedback(key === "hours" ? "手册里没有能核对的开放时段" : "前一步没有返回所需信息");
         }
         return [key, output.values[field]] as const;
       })));
@@ -444,8 +445,13 @@ export async function runIfgoPlan(plan: IfgoPlan, env: IfgoEnvironment, publish:
       const output = await resolved(id);
       if (!env.signal.aborted && output.card) publish(id, { status: "ready", card: output.card });
     } catch (error) {
-      if (!env.signal.aborted) publish(id, error instanceof WaitingForConfirmation ? { status: "waiting", tool: step.tool }
-        : { status: "error", tool: step.tool, reason: error instanceof Error && /[\u3400-\u9FFF]/.test(error.message) ? error.message : "暂时无法读取" });
+      if (env.signal.aborted) return;
+      if (error instanceof WaitingForConfirmation) {
+        publish(id, { status: "waiting", tool: step.tool });
+        return;
+      }
+      if (!(error instanceof PlanFeedback)) env.onError?.(step.tool, error);
+      publish(id, { status: "error", tool: step.tool, reason: error instanceof PlanFeedback ? error.message : "暂时无法读取" });
     }
   }));
 }

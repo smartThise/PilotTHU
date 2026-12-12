@@ -48,13 +48,28 @@ export function subscribeDiagnostics(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+function errorCode(reason: unknown) {
+  const detail = reason as { code?: unknown; error?: { code?: unknown } } | null;
+  const candidate = detail?.code ?? detail?.error?.code ?? (reason instanceof Error ? reason.message : reason);
+  return typeof candidate === "string" && CODE.test(candidate) ? candidate : undefined;
+}
+
+export function campusFailureText(reason: unknown, fallback: string) {
+  const code = errorCode(reason);
+  if (code === "XK_SEMESTER_INVALID") return "请选择有效学期";
+  if (code === "XK_SESSION_CHANGED") return "校园会话已变更，请先核对当前选课结果";
+  if (code && CAMPUS_CONNECTION_CODES.has(code)) return "校园连接已断开，请重新连接";
+  return fallback;
+}
+
+export function needsCampusSignIn(reason: unknown) {
+  const code = errorCode(reason);
+  return code !== undefined && CAMPUS_CONNECTION_CODES.has(code);
+}
+
 export function reportPilotError(operation: string, reason?: unknown, status?: number) {
   if (reason instanceof Error && reason.name === "AbortError") return;
-  const detail = reason as { code?: unknown; error?: { code?: unknown } } | null;
-  const candidate = detail?.code ?? detail?.error?.code ?? reason;
-  const code = typeof candidate === "string" && CODE.test(candidate)
-    ? candidate
-    : status && status >= 400 ? `HTTP_${status}` : "REQUEST_FAILED";
+  const code = errorCode(reason) ?? (status && status >= 400 ? `HTTP_${status}` : "REQUEST_FAILED");
   const source = OPERATION.test(operation) ? operation : "pilot.unknown";
   const at = new Date().toISOString();
   const previous = [...records].reverse().find(item => item.operation === source && item.code === code && item.status === status);
@@ -110,7 +125,7 @@ export async function pilotFetch(input: string, init?: RequestInit, operation?: 
         reportPilotError(source, "INVALID_RESPONSE_JSON", response.status);
         throw error;
       }
-      if (payload?.ok === false || (!response.ok && payload?.code)) {
+      if (payload?.ok === false || (!response.ok && errorCode(payload))) {
         reportPilotError(source, payload, response.status);
         notifyCampusDisconnect(source, payload?.code ?? payload?.error?.code);
       }

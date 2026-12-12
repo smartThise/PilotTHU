@@ -1,4 +1,5 @@
 <resources>
+    <string name="pilot_app_name" translatable="false">PilotTHU</string>
     <string name="pilot_preview">Preview · %1$s</string>
     <string name="pilot_card">Campus Card</string>
     <string name="pilot_ddl">Deadlines</string>
@@ -13,6 +14,22 @@
     <string name="pilot_in_progress">In progress</string>
     <string name="pilot_upcoming">Starts soon</string>
     <string name="pilot_due_soon">Due soon</string>
+    <string name="pilot_stop_tracking">Stop tracking</string>
+    <string name="pilot_widget_updated">Updated %s</string>
+    <string name="pilot_widget_cached">Cached</string>
+    <string name="pilot_pending_short">%d due</string>
+    <string name="pilot_next_assignment">Next · %s</string>
+    <string name="pilot_last_transaction">Last entry %s</string>
+    <string name="pilot_card_details">View balance</string>
+    <string name="pilot_open_homework">Open</string>
+    <string name="pilot_all_homework">All work</string>
+    <string name="pilot_open_schedule">Schedule</string>
+    <string name="pilot_next_class">Next class</string>
+    <string name="pilot_no_next_class">No upcoming classes synced</string>
+    <string name="pilot_campus_today">Today</string>
+    <string name="pilot_campus_tomorrow">Tomorrow</string>
+    <string name="pilot_open_day">Open day</string>
+    <string name="pilot_open_ifgo">Open IFGO</string>
     <plurals name="pilot_due_count">
         <item quantity="one">%d upcoming deadline</item>
         <item quantity="other">%d upcoming deadlines</item>

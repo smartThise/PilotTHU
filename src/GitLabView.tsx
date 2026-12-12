@@ -1,4 +1,5 @@
 import { callBridgeResult } from "./realData.ts";
+import { ui } from "@pilotthu/gui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilePreviewView, type PreviewTarget } from "./FilePreviewView.tsx";
 
@@ -180,7 +181,7 @@ export function PilotGitLabView({
           : await gitOp<unknown>("gitlab.projects", [1]);
     setLoadingList(false);
     if (!r.ok) {
-      setListErr(r.message || "无法连接清华 GitLab");
+      setListErr(ui("暂时无法读取项目，请重试"));
       setProjects([]);
       return;
     }

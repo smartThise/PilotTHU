@@ -2,4 +2,7 @@
     <color name="pilot_widget_surface">#F3F5F9</color>
     <color name="pilot_widget_main">#1B2639</color>
     <color name="pilot_widget_secondary">#505D72</color>
+    <color name="pilot_widget_accent">#294979</color>
+    <color name="pilot_widget_urgent">#984309</color>
+    <color name="pilot_widget_control">#E3EAF6</color>
 </resources>

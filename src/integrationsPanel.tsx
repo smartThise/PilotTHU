@@ -194,7 +194,8 @@ export function ThirdPartyAuthPanel({ mode, refreshKey, initialPanel, onlyPanel,
     if (mode !== "real") return;
     try {
       const next = await requestPilotJson<IntegrationsSummary>("/__pilot/real/integrations");
-      if (next.ok) setSummary(next);
+      if (next.ok && next.cloud && next.mail && Array.isArray(next.exthw?.sources)) setSummary(next);
+      else if (next.ok) reportPilotError("settings.integrations", "INTEGRATION_STATUS_INCOMPLETE");
     } catch { /* Captured by the request client. */ }
   }, [mode]);
   useEffect(() => { void load(); }, [load, refreshKey]);

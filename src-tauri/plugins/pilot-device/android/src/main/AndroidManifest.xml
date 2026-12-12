@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <queries>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
+        <intent><action android:name="android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"/></intent>
     </queries>
     <application>
         <receiver android:name=".CampusCardWidget" android:label="@string/pilot_card" android:exported="true">
@@ -20,6 +21,10 @@
         <receiver android:name=".IfgoWidget" android:label="@string/pilot_ifgo" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/pilot_ifgo_widget"/>
+        </receiver>
+        <receiver android:name=".NextClassWidget" android:label="@string/pilot_next_class" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/pilot_next_class_widget"/>
         </receiver>
         <receiver android:name=".PilotSurfaceReceiver" android:exported="false">
             <intent-filter>

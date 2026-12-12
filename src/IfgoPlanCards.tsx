@@ -2,6 +2,7 @@ import { ui } from "@pilotthu/gui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { campusDate } from "./campusAgenda.ts";
 import { campusCall } from "./CampusControls.tsx";
+import { reportPilotError } from "./diagnostics.ts";
 import { CLASSROOM_FREE, CLASSROOM_STATUS } from "./classroomAvailability.ts";
 import type { KnowledgeLookup } from "./ifgoKnowledgeLookup.ts";
 import { ifgoToolLabel, isPublicIfgoTool, runIfgoPlan, type IfgoCard, type IfgoPlan, type IfgoRead, type IfgoResult, type TimeSlot } from "./ifgoPlan.ts";
@@ -74,6 +75,7 @@ export function IfgoPlanCards({ plan, query, data, connected, lookupKnowledge, o
     void runIfgoPlan(executable, {
       query, data: dataRef.current, today: campusDate(), now: Date.now(), signal: controller.signal, read, bookings, lookupKnowledge,
       washerBuilding: readSavedWasherBuilding(),
+      onError: (tool, error) => reportPilotError(`ifgo.${tool}`, error),
     }, (id, result) => setResults(current => {
       const old = current[id];
       if (old?.status === "ready" && (old.card.kind === "action" ||

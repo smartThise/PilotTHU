@@ -9,6 +9,7 @@ import { registerUiEnglish, setUiLocale } from "../packages/pilot-gui/src/i18n.t
 import { collectPointers } from "./pointers.ts";
 import { formatLearnGrade, mapScheduleWindow, mapSnapshot, matchCourseForRepo } from "./realData.ts";
 import { buildCampusAgenda, calendarRef, campusDate, examsForCourse, scheduleWeekStart, traceRef } from "./campusAgenda.ts";
+import { buildHomeSnapshot } from "./androidSurfaces.ts";
 import { solveStageCombinations } from "./lib/selectionCombinations.ts";
 import { selectionMeetings, selectionBlock, selectionOverlap } from "./lib/selectionTime.ts";
 import { allowedSelectionFlags, estimateSelection, externalSelectionCampus, isSportsSelectionCourse } from "./lib/selectionRules.ts";
@@ -17,6 +18,22 @@ import { automaticTimeWindow, timedSlots, timelineLanes } from "../packages/pilo
 import { nextIfgoPage } from "../packages/pilot-gui/src/chrome/ifgoFeed.ts";
 import { ifgoDeadlineLabel, ifgoDeadlineLearningWeight, ifgoDeadlinePriority, prioritizeIfgoDeadlines } from "./ifgoDeadline.ts";
 import { parseThubookIndex, rankThubook, thubookDefinition, thubookLocation } from "./thubookSearch.ts";
+
+test("Android home snapshot includes next week's class and keeps it distinct from exams", () => {
+  const data = mapSnapshot({ ok: true });
+  const course = { title: "计算机网络", kind: "course", date: "2026-12-14", time: "08:00 - 09:35", day: 0, start: 1, span: 1, location: "六教" };
+  const now = Date.parse("2026-12-11T22:00:00+08:00");
+  const snapshot = buildHomeSnapshot({ data, active: true, demo: false, capsule: false, now, agenda: {
+    schedule: { first: "2026-12-14", last: "2026-12-20", slots: [
+      course, { ...course, title: "超出本周窗口", date: "2026-12-20", day: 6 },
+    ] },
+    exams: [{ courseName: "周末考试", date: "2026-12-12", startTime: "09:00", endTime: "10:00" }],
+  } });
+  assert.deepEqual(snapshot.events.map(event => [event.kind, event.date]), [
+    ["exam", "2026-12-12"], ["course", "2026-12-14"],
+  ]);
+  assert.equal(snapshot.events[1].start, Date.parse("2026-12-14T08:00:00+08:00"));
+});
 
 test("THUBook preserves terms and distinguishes named facilities from mentions in other sections", () => {
   const record = (path, fields) => 'path:' + JSON.stringify(path) + ',pathLocale:"/",extraFields:' + JSON.stringify(fields);
@@ -833,6 +850,23 @@ test("IFGO composes scoped reads and independent drafts, and grounds a selected 
   assert.equal(failure.draft.status, "error");
   assert.deepEqual(failure.card, results.card);
   assert.deepEqual(failure.work, results.work);
+});
+
+test("upstream errors retain a diagnostic code without exposing service messages in IFGO", async () => {
+  const { parseIfgoPlan, runIfgoPlan } = await import("./ifgoPlan.ts");
+  const { MOCK_DATA } = await import("./pilotData.ts");
+  const { campusFailureText, diagnosticsSnapshot, reportPilotError } = await import("./diagnostics.ts");
+  const error = Object.assign(new Error("上游失败 INTERNAL_EXCEPTION /private/test"), { code: "IFGO_TEST_UPSTREAM_ERROR" });
+  const plan = parseIfgoPlan({ steps: [{ id: "agenda", tool: "agenda", input: { date: "2026-12-11" } }] });
+  const results = [];
+  await runIfgoPlan(plan, {
+    query: "今天的日程", today: "2026-12-11", now: Date.parse("2026-12-11"), data: MOCK_DATA,
+    signal: new AbortController().signal, read: async () => { throw error; },
+    onError: (tool, problem) => reportPilotError(`ifgo.${tool}`, problem),
+  }, (_id, result) => results.push(result));
+  assert.deepEqual(results, [{ status: "error", tool: "agenda", reason: "暂时无法读取" }]);
+  assert.equal(diagnosticsSnapshot().at(-1).code, error.code);
+  assert.equal(campusFailureText(error, "请重试"), "请重试");
 });
 
 test("IFGO can create a follow-up draft after a campus event and rejects invented tool data", async () => {
