@@ -26,17 +26,16 @@ bool pilotthu_set_dock_badge(uint32_t count) {
     NSString *label = count > 99 ? @"99+" : [NSString stringWithFormat:@"%u", count];
     NSImage *badged = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
         [icon drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-        NSRect badge = NSMakeRect(83, 83, 43, 43);
-        [[NSColor colorWithSRGBRed:0.83 green:0.05 blue:0.18 alpha:1.0] setFill];
+        NSRect badge = NSMakeRect(77, 77, 50, 50);
+        NSColor *red = NSColor.systemRedColor;
+        NSColor *shade = [red blendedColorWithFraction:0.07 ofColor:NSColor.blackColor] ?: red;
+        NSGradient *fill = [[NSGradient alloc] initWithStartingColor:red endingColor:shade];
         NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:badge];
-        [circle fill];
-        [NSColor.whiteColor setStroke];
-        circle.lineWidth = 2.0;
-        [circle stroke];
+        [fill drawInBezierPath:circle angle:-90.0];
 
         NSDictionary *attributes = @{
-            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:label.length > 2 ? 17 : 23
-                 weight:NSFontWeightSemibold],
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:label.length > 2 ? 20 : 27
+                 weight:NSFontWeightMedium],
             NSForegroundColorAttributeName: NSColor.whiteColor,
         };
         NSSize text = [label sizeWithAttributes:attributes];
