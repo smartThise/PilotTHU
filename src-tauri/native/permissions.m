@@ -11,11 +11,45 @@
 
 bool pilotthu_set_dock_badge(uint32_t count) {
     NSDockTile *tile = NSApp.dockTile;
-    if (tile == nil) return false;
-    NSString *label = count == 0 ? nil : (count > 99 ? @"99+" : [NSString stringWithFormat:@"%u", count]);
-    tile.badgeLabel = label;
+    NSImage *icon = NSApp.applicationIconImage;
+    if (tile == nil || icon == nil) return false;
+    tile.badgeLabel = nil;
+    if (count == 0) {
+        tile.contentView = nil;
+        [tile display];
+        return true;
+    }
+
+    // Draw the indicator into the Dock tile. Some macOS configurations accept
+    // badgeLabel but leave the default tile unbadged.
+    NSSize size = NSMakeSize(128, 128);
+    NSString *label = count > 99 ? @"99+" : [NSString stringWithFormat:@"%u", count];
+    NSImage *badged = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [icon drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        NSRect badge = NSMakeRect(83, 83, 43, 43);
+        [[NSColor colorWithSRGBRed:0.83 green:0.05 blue:0.18 alpha:1.0] setFill];
+        NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:badge];
+        [circle fill];
+        [NSColor.whiteColor setStroke];
+        circle.lineWidth = 2.0;
+        [circle stroke];
+
+        NSDictionary *attributes = @{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:label.length > 2 ? 17 : 23
+                 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: NSColor.whiteColor,
+        };
+        NSSize text = [label sizeWithAttributes:attributes];
+        [label drawAtPoint:NSMakePoint(NSMidX(badge) - text.width / 2, NSMidY(badge) - text.height / 2)
+           withAttributes:attributes];
+        return YES;
+    }];
+    NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    view.imageScaling = NSImageScaleProportionallyUpOrDown;
+    view.image = badged;
+    tile.contentView = view;
     [tile display];
-    return label == nil ? tile.badgeLabel.length == 0 : [tile.badgeLabel isEqualToString:label];
+    return tile.contentView == view;
 }
 #endif
 #include <math.h>
