@@ -9,46 +9,43 @@
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 
+static uint32_t dockBadgeCount;
+static bool requestedDockBadge;
+
+API_AVAILABLE(macos(13.0))
+static void updateDockBadge(UNUserNotificationCenter *center) {
+    [center setBadgeCount:dockBadgeCount withCompletionHandler:^(NSError *error) {
+        if (error != nil) NSLog(@"PilotTHU Dock badge update failed (%ld)", (long)error.code);
+    }];
+}
+
 bool pilotthu_set_dock_badge(uint32_t count) {
-    NSDockTile *tile = NSApp.dockTile;
-    NSImage *icon = NSApp.applicationIconImage;
-    if (tile == nil || icon == nil) return false;
-    tile.badgeLabel = nil;
-    if (count == 0) {
-        tile.contentView = nil;
-        [tile display];
+    if (NSBundle.mainBundle.bundleIdentifier.length == 0) return false;
+    if (@available(macOS 13.0, *)) {
+        dockBadgeCount = count;
+        UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+        [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (settings.badgeSetting == UNNotificationSettingEnabled) {
+                    updateDockBadge(center);
+                } else if (dockBadgeCount > 0 && !requestedDockBadge &&
+                           settings.authorizationStatus != UNAuthorizationStatusDenied) {
+                    requestedDockBadge = true;
+                    [center requestAuthorizationWithOptions:UNAuthorizationOptionBadge
+                                          completionHandler:^(BOOL granted, NSError *error) {
+                        if (granted && error == nil) {
+                            dispatch_async(dispatch_get_main_queue(), ^{ updateDockBadge(center); });
+                        }
+                    }];
+                }
+            });
+        }];
         return true;
     }
-
-    // Draw the indicator into the Dock tile. Some macOS configurations accept
-    // badgeLabel but leave the default tile unbadged.
-    NSSize size = NSMakeSize(128, 128);
-    NSString *label = count > 99 ? @"99+" : [NSString stringWithFormat:@"%u", count];
-    NSImage *badged = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        [icon drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-        NSRect badge = NSMakeRect(77, 77, 50, 50);
-        NSColor *red = NSColor.systemRedColor;
-        NSColor *shade = [red blendedColorWithFraction:0.07 ofColor:NSColor.blackColor] ?: red;
-        NSGradient *fill = [[NSGradient alloc] initWithStartingColor:red endingColor:shade];
-        NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:badge];
-        [fill drawInBezierPath:circle angle:-90.0];
-
-        NSDictionary *attributes = @{
-            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:label.length > 2 ? 20 : 27
-                 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName: NSColor.whiteColor,
-        };
-        NSSize text = [label sizeWithAttributes:attributes];
-        [label drawAtPoint:NSMakePoint(NSMidX(badge) - text.width / 2, NSMidY(badge) - text.height / 2)
-           withAttributes:attributes];
-        return YES;
-    }];
-    NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
-    view.imageScaling = NSImageScaleProportionallyUpOrDown;
-    view.image = badged;
-    tile.contentView = view;
-    [tile display];
-    return tile.contentView == view;
+    NSDockTile *tile = NSApp.dockTile;
+    if (tile == nil) return false;
+    tile.badgeLabel = count == 0 ? nil : [NSString stringWithFormat:@"%u", count];
+    return true;
 }
 #endif
 #include <math.h>
@@ -229,10 +226,8 @@ int pilotthu_notification_permission(bool request) {
         int current = notificationStatus(center);
         if (!request || current != PermissionPrompt) return current;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        UNAuthorizationOptions options = UNAuthorizationOptionAlert | UNAuthorizationOptionSound;
-#if TARGET_OS_IOS
-        options |= UNAuthorizationOptionBadge;
-#endif
+        UNAuthorizationOptions options = UNAuthorizationOptionAlert | UNAuthorizationOptionSound |
+                                         UNAuthorizationOptionBadge;
         [center requestAuthorizationWithOptions:options
                             completionHandler:^(BOOL granted, NSError *error) {
             (void)granted;
