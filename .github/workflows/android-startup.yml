@@ -107,6 +107,9 @@ jobs:
 
   release:
     if: ${{ inputs.release_apk }}
+    permissions:
+      # GitHub exposes draft releases to principals with repository write access.
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
