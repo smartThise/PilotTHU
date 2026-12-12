@@ -12,18 +12,21 @@
 static uint32_t dockBadgeCount;
 static bool requestedDockBadge;
 
-API_AVAILABLE(macos(13.0))
 static void updateDockBadge(UNUserNotificationCenter *center) {
+    // Callers check that the notification center implements this selector.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
     [center setBadgeCount:dockBadgeCount withCompletionHandler:^(NSError *error) {
         if (error != nil) NSLog(@"PilotTHU Dock badge update failed (%ld)", (long)error.code);
     }];
+#pragma clang diagnostic pop
 }
 
 bool pilotthu_set_dock_badge(uint32_t count) {
     if (NSBundle.mainBundle.bundleIdentifier.length == 0) return false;
-    if (@available(macOS 13.0, *)) {
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    if ([center respondsToSelector:@selector(setBadgeCount:withCompletionHandler:)]) {
         dockBadgeCount = count;
-        UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
         [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (settings.badgeSetting == UNNotificationSettingEnabled) {
