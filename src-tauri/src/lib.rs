@@ -221,6 +221,23 @@ mod sidecar {
         path.is_file()
     }
 
+    /// Node cannot run a script from a Windows verbatim path: its realpath turns
+    /// `\\?\D:\dir\file.mjs` into `D:` and Node exits with
+    /// `EISDIR: illegal operation on a directory, lstat 'D:'`.
+    /// Tauri's `resource_dir()` returns exactly that form on Windows, so drop the
+    /// prefix before the path reaches `node` or `--static-dir`.
+    #[cfg(desktop)]
+    fn plain_path(path: PathBuf) -> PathBuf {
+        let text = path.to_string_lossy().into_owned();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+        path
+    }
+
     #[cfg(desktop)]
     fn find_node_binary() -> Option<PathBuf> {
         if let Ok(explicit) = std::env::var("PILOT_NODE") {
@@ -289,7 +306,7 @@ mod sidecar {
             if let Some(root) = workspace {
                 let server = root.join("server/index.mjs");
                 if server.is_file() {
-                    return Ok((server, root.join("dist")));
+                    return Ok((plain_path(server), plain_path(root.join("dist"))));
                 }
             }
         }
@@ -308,7 +325,7 @@ mod sidecar {
             let server = root.join("server").join("index.mjs");
             let dist = root.join("dist");
             if server.is_file() && dist.join("index.html").is_file() {
-                return Ok((server, dist));
+                return Ok((plain_path(server), plain_path(dist)));
             }
         }
         Err("未找到内嵌的 PilotTHU 独立后端或前端产物 (server/index.mjs, dist/index.html)。".to_string())
@@ -446,6 +463,37 @@ mod sidecar {
         let encoded = base64::engine::general_purpose::STANDARD.encode(html.as_bytes());
         url::Url::parse(&format!("data:text/html;charset=utf-8;base64,{encoded}"))
             .expect("valid diagnostic data URL")
+    }
+
+    // Regression guard: Windows verbatim paths must never reach `node`, which
+    // cannot lstat `\\?\D:\...` and dies with
+    // `EISDIR: illegal operation on a directory, lstat 'D:'`.
+    #[cfg(test)]
+    mod tests {
+        use super::plain_path;
+        use std::path::PathBuf;
+
+        #[test]
+        fn strips_verbatim_drive_prefix() {
+            assert_eq!(
+                plain_path(PathBuf::from(r"\\?\D:\Programs\PilotTHU\server\index.mjs")),
+                PathBuf::from(r"D:\Programs\PilotTHU\server\index.mjs")
+            );
+        }
+
+        #[test]
+        fn strips_verbatim_unc_prefix() {
+            assert_eq!(
+                plain_path(PathBuf::from(r"\\?\UNC\server\share\x.mjs")),
+                PathBuf::from(r"\\server\share\x.mjs")
+            );
+        }
+
+        #[test]
+        fn leaves_normal_path_unchanged() {
+            let path = PathBuf::from(r"D:\Programs\PilotTHU\server\index.mjs");
+            assert_eq!(plain_path(path.clone()), path);
+        }
     }
 }
 
