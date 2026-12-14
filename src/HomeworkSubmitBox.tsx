@@ -30,6 +30,69 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+function useFileDrop(onFile: (file: File) => void, enabled: boolean) {
+  const [hot, setHot] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const latest = useRef(onFile);
+  useEffect(() => { latest.current = onFile; });
+
+  useEffect(() => {
+    const element = card.current;
+    if (!element || !enabled) {
+      setHot(false);
+      return;
+    }
+    let depth = 0;
+    const carriesFile = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
+    const reset = () => {
+      depth = 0;
+      setHot(false);
+    };
+    const enter = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      depth += 1;
+      setHot(true);
+    };
+    const over = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const leave = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setHot(false);
+    };
+    const drop = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const file = event.dataTransfer?.files[0];
+      reset();
+      if (file) latest.current(file);
+    };
+    element.addEventListener("dragenter", enter, true);
+    element.addEventListener("dragover", over, true);
+    element.addEventListener("dragleave", leave, true);
+    element.addEventListener("drop", drop, true);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("blur", reset);
+    return () => {
+      element.removeEventListener("dragenter", enter, true);
+      element.removeEventListener("dragover", over, true);
+      element.removeEventListener("dragleave", leave, true);
+      element.removeEventListener("drop", drop, true);
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("blur", reset);
+    };
+  }, [enabled]);
+
+  return { card, hot };
+}
+
 export function HomeworkSubmitBox({
   homeworkId, account, title, initialContent = "", submitted = false, submittedAttachment,
   submitTime, submitAt, deadlineAt, isReal, onSubmitted, onToast,
@@ -82,6 +145,11 @@ export function HomeworkSubmitBox({
     setFileName("");
     if (fileInput.current) fileInput.current.value = "";
   };
+  const acceptFile = (next: File | null) => {
+    setFile(next);
+    setFileName("");
+  };
+  const { card, hot } = useFileDrop(acceptFile, isReal && !closed && !busy && !confirming);
   const uploadName = file ? fileName.trim() ? `${fileName.trim()}${/\.[^.]+$/.exec(file.name)?.[0] ?? ""}` : file.name : "";
   const validSubmission = Boolean((hasText || file) && (file || !requiresAttachment) && (!file || file.size <= ATTACHMENT_LIMIT));
 
@@ -124,7 +192,7 @@ export function HomeworkSubmitBox({
     }
   };
 
-  return <section className="pt-card pv-hw-submit" aria-label={ui("提交作业")}>
+  return <section ref={card} className={`pt-card pv-hw-submit${hot ? " pv-hw-drop" : ""}`} aria-label={ui("提交作业")}>
     <div className="pv-panel-head">
       <h3>{submitted ? ui("重新提交作业") : ui("提交作业")}</h3>
       <span className="pv-muted">{title}</span>
@@ -154,15 +222,14 @@ export function HomeworkSubmitBox({
       </div>
       <div className="pv-row">
         <label className="pilot-tool">{ui("选择附件")}
-          <input ref={fileInput} type="file" hidden disabled={busy || !!confirming} onChange={event => {
-            setFile(event.target.files?.[0] ?? null);
-            setFileName("");
-          }} />
+          <input ref={fileInput} type="file" hidden disabled={busy || !!confirming}
+            onChange={event => acceptFile(event.target.files?.[0] ?? null)} />
         </label>
         {file && <><span className="pv-muted">{file.name}</span>
           <button type="button" className="pilot-tool" disabled={busy || !!confirming} onClick={clearFile}>{ui("移除待上传附件")}</button></>}
         <span className="pv-muted">{requiresAttachment ? ui("此作业要求附件 · 上限 30 MB") : ui("单附件 · 上限 30 MB")}</span>
       </div>
+      {hot && <p className="pv-hw-drop-hint">{ui("松开即可添加附件")}</p>}
       {file && <label className="pilot-field">{ui("上传文件名（保留原扩展名）")}
         <input className="pv-input" disabled={busy || !!confirming} value={fileName} placeholder={file.name} onChange={event => setFileName(event.target.value)} />
       </label>}

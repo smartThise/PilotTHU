@@ -106,6 +106,7 @@ export const UI_ENGLISH: Readonly<Record<string, string>> = {
   "校园连接中断，请下拉刷新": "Campus connection lost. Pull down to refresh.",
   "正在刷新…": "Refreshing…",
   "松开刷新": "Release to refresh",
+  "松开即可添加附件": "Release to attach the file",
   "下拉刷新": "Pull down to refresh",
   "正在搜索……": "Searching…",
   "{count} 份作业": "{count} assignments",

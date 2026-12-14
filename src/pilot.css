@@ -2871,3 +2871,12 @@ html[data-platform="macos-tauri"] .pilot-topbar {
   color: var(--pt-ink-soft);
   font-size: 12px;
 }
+.pv-hw-drop {
+  outline: 1px dashed var(--pt-accent);
+  outline-offset: 2px;
+}
+.pv-hw-drop-hint {
+  margin: 0;
+  color: var(--pt-ink-soft);
+  font-size: 12px;
+}
